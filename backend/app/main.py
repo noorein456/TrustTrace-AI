@@ -14,7 +14,7 @@ app = FastAPI(
     version="1.0.0",
 )
 
-app.include_router(model_impact_router, tags=["Model Impact"])
+app.include_router(model_impact_router)
 
 
 @app.get("/")
