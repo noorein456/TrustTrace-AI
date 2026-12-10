@@ -54,16 +54,53 @@ function showNotice(message, type = "info") {
   notice.hidden = false;
 }
 
+
 function renderPlaceholder(title, description, member) {
+  const details = {
+    "Member 1": {
+      icon: "📁",
+      features: ["Dataset registration", "Dataset validation", "Dataset statistics"]
+    },
+    "Member 3": {
+      icon: "🔍",
+      features: ["Pipeline scanning", "Manipulation detection", "Security findings"]
+    },
+    "Team integration": {
+      icon: "🧪",
+      features: ["Manipulation scenarios", "Experiment configuration", "Impact analysis"]
+    },
+    "Member 2": {
+      icon: "🔗",
+      features: ["Dataset lineage", "Transformation history", "Provenance verification"]
+    }
+  };
+
+  const item = details[member] || details["Team integration"];
+
   viewContent.innerHTML = `
-    <div class="panel placeholder">
-      <div class="tag">Integration pending</div>
+    <div class="panel coming-soon-panel">
+      <div class="coming-icon">${item.icon}</div>
+      <div class="tag">MODULE INTEGRATION PENDING</div>
       <h2>${title}</h2>
       <p>${description}</p>
-      <p class="muted">${member} functionality will appear here when the corresponding team module is integrated.</p>
+
+      <h3>Planned capabilities</h3>
+      <div class="coming-features">
+        ${item.features.map(feature =>
+          `<div class="coming-feature">
+            <span>✦</span> ${feature}
+          </div>`
+        ).join("")}
+      </div>
+
+      <div class="coming-footer">
+        <span class="coming-dot"></span>
+        Awaiting ${member} module integration
+      </div>
     </div>
   `;
 }
+
 
 
 function renderDatasets() {
