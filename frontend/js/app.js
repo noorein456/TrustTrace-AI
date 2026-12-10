@@ -29,6 +29,17 @@ const pageInfo = {
 
 let latestComparison = null;
 
+let uploadedDatasets = {};
+
+try {
+  uploadedDatasets = JSON.parse(
+    localStorage.getItem("trusttrace_datasets") || "{}"
+  );
+} catch {
+  uploadedDatasets = {};
+}
+
+
 function setText(id, value) {
   const element = document.getElementById(id);
   if (element) element.textContent = value;
@@ -54,13 +65,174 @@ function renderPlaceholder(title, description, member) {
   `;
 }
 
+
 function renderDatasets() {
-  renderPlaceholder(
-    "Dataset workspace",
-    "This section will provide dataset selection, upload, and inspection.",
-    "Member 1"
-  );
+  viewContent.innerHTML = `
+    <div class="section-head">
+      <div>
+        <div class="tag">Dataset management</div>
+        <h2>Dataset Workspace</h2>
+        <p>Upload the three datasets required for model impact evaluation.</p>
+      </div>
+    </div>
+
+    <div class="grid-three">
+      <div class="panel">
+        <h3>Clean Training Data</h3>
+        <p class="muted">Original, unmanipulated training records.</p>
+        <input type="file" id="cleanFile" accept=".csv">
+        <p id="cleanStatus" class="muted">No file uploaded</p>
+      </div>
+
+      <div class="panel">
+        <h3>Manipulated Training Data</h3>
+        <p class="muted">Training records containing manipulated values.</p>
+        <input type="file" id="manipulatedFile" accept=".csv">
+        <p id="manipulatedStatus" class="muted">No file uploaded</p>
+      </div>
+
+      <div class="panel">
+        <h3>Untouched Test Data</h3>
+        <p class="muted">Independent test records used for evaluation.</p>
+        <input type="file" id="testFile" accept=".csv">
+        <p id="testStatus" class="muted">No file uploaded</p>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:22px">
+      <h3>Dataset upload status</h3>
+      <p id="datasetSummary" class="muted"></p>
+      <button class="btn primary" id="goToCompare">Continue to Model Comparison</button>
+    </div>
+  `;
+
+  const uploadFields = [
+    ["cleanFile", "clean_train_data", "cleanStatus"],
+    ["manipulatedFile", "manipulated_train_data", "manipulatedStatus"],
+    ["testFile", "test_data", "testStatus"]
+  ];
+
+  uploadFields.forEach(([inputId, datasetKey, statusId]) => {
+    document.getElementById(inputId).addEventListener("change", async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      try {
+        const text = await file.text();
+        const records = parseCSV(text);
+
+        if (!records.length) {
+          throw new Error("The CSV file contains no data records.");
+        }
+
+        uploadedDatasets[datasetKey] = records;
+        localStorage.setItem(
+          "trusttrace_datasets",
+          JSON.stringify(uploadedDatasets)
+        );
+
+        setText(statusId, `✓ ${file.name} — ${records.length} records`);
+        updateDatasetSummary();
+      } catch (error) {
+        setText(statusId, `Upload error: ${error.message}`);
+      }
+    });
+  });
+
+  document.getElementById("goToCompare").addEventListener("click", () => {
+    navigateTo("compare");
+  });
+
+  updateDatasetSummary();
 }
+
+function parseCSV(csvText) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let insideQuotes = false;
+
+  for (let i = 0; i < csvText.length; i++) {
+    const char = csvText[i];
+
+    if (char === '"' && insideQuotes && csvText[i + 1] === '"') {
+      cell += '"';
+      i++;
+    } else if (char === '"') {
+      insideQuotes = !insideQuotes;
+    } else if (char === "," && !insideQuotes) {
+      row.push(cell.trim());
+      cell = "";
+    } else if ((char === "\n" || char === "\r") && !insideQuotes) {
+      if (char === "\r" && csvText[i + 1] === "\n") i++;
+
+      row.push(cell.trim());
+      if (row.some(value => value !== "")) rows.push(row);
+
+      row = [];
+      cell = "";
+    } else {
+      cell += char;
+    }
+  }
+
+  row.push(cell.trim());
+  if (row.some(value => value !== "")) rows.push(row);
+
+  if (rows.length < 2) {
+    throw new Error("CSV needs a header row and at least one data row.");
+  }
+
+  const headers = rows[0].map(header => header.trim());
+
+  if (headers.some(header => !header)) {
+    throw new Error("Every CSV column must have a header.");
+  }
+
+  return rows.slice(1).map(values => {
+    const record = {};
+
+    headers.forEach((header, index) => {
+      const value = (values[index] || "").trim();
+
+      if (value === "") {
+        record[header] = null;
+      } else if (value.toLowerCase() === "true") {
+        record[header] = true;
+      } else if (value.toLowerCase() === "false") {
+        record[header] = false;
+      } else if (!Number.isNaN(Number(value))) {
+        record[header] = Number(value);
+      } else {
+        record[header] = value;
+      }
+    });
+
+    return record;
+  });
+}
+
+function updateDatasetSummary() {
+  const keys = [
+    "clean_train_data",
+    "manipulated_train_data",
+    "test_data"
+  ];
+
+  const uploaded = keys.filter(key => uploadedDatasets[key]?.length);
+
+  setText(
+    "datasetSummary",
+    `${uploaded.length} of 3 datasets uploaded. ` +
+    keys.map(key => {
+      const count = uploadedDatasets[key]?.length || 0;
+      return `${key}: ${count} records`;
+    }).join(" · ")
+  );
+
+  setText("datasetCount", uploaded.length);
+}
+
 
 function renderScan() {
   renderPlaceholder(
@@ -155,7 +327,22 @@ function renderCompare() {
   document.getElementById("compareButton").addEventListener("click", runComparison);
   document.getElementById("refreshReports").addEventListener("click", loadReports);
 
-  loadReports();
+if (uploadedDatasets.clean_train_data) {
+  document.getElementById("cleanData").value =
+    JSON.stringify(uploadedDatasets.clean_train_data, null, 2);
+}
+
+if (uploadedDatasets.manipulated_train_data) {
+  document.getElementById("manipulatedData").value =
+    JSON.stringify(uploadedDatasets.manipulated_train_data, null, 2);
+}
+
+if (uploadedDatasets.test_data) {
+  document.getElementById("testData").value =
+    JSON.stringify(uploadedDatasets.test_data, null, 2);
+}
+
+loadReports();
 }
 
 function loadSampleData() {
