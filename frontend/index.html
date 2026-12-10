@@ -4,176 +4,65 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="TrustTrace AI - Detect and assess silent data manipulation in machine learning pipelines.">
-    <title>TrustTrace AI | Model Impact Dashboard</title>
+    <title>TrustTrace AI | ML Integrity Platform</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+<div class="app">
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-icon">T</div>
+            <div><h2>TrustTrace <span>AI</span></h2><small>ML Integrity Platform</small></div>
+        </div>
 
-    <div class="app-container">
+        <p class="nav-label">WORKSPACE</p>
+        <nav>
+            <button class="nav-link active" data-view="datasets">◈ <span>Datasets</span></button>
+            <button class="nav-link" data-view="scan">⌕ <span>Detection & Scan</span></button>
+            <button class="nav-link" data-view="simulate">⚡ <span>Simulation</span></button>
+            <button class="nav-link" data-view="compare">▥ <span>Model Comparison</span></button>
+            <button class="nav-link" data-view="provenance">◎ <span>Provenance</span></button>
+        </nav>
 
-        <aside class="sidebar">
-            <div class="brand">
-                <div class="brand-icon">T</div>
-                <div>
-                    <h2>TrustTrace AI</h2>
-                    <span>ML Integrity Platform</span>
-                </div>
+        <div class="sidebar-bottom">
+            <div class="connection"><span class="status-dot"></span><span id="connectionStatus">Checking API...</span></div>
+            <small>TrustTrace AI · Version 1.0</small>
+        </div>
+    </aside>
+
+    <main class="main">
+        <header class="topbar">
+            <div>
+                <p class="eyebrow">PROVENANCE-AWARE ML SECURITY</p>
+                <h1 id="pageTitle">Dataset Workspace</h1>
+                <p id="pageDescription">Manage and inspect machine learning datasets.</p>
             </div>
+            <div class="topbar-right"><span class="live-indicator"></span> SYSTEM DASHBOARD</div>
+        </header>
 
-            <nav class="navigation">
-                <a href="#overview" class="nav-link active">Overview</a>
-                <a href="#comparison" class="nav-link">Model Comparison</a>
-                <a href="#reports" class="nav-link">Report History</a>
-            </nav>
+        <section class="stats-grid">
+            <article class="stat-card glass">
+                <span>DATASETS</span><h2 id="datasetCount">—</h2><small>Available dataset records</small>
+            </article>
+            <article class="stat-card glass">
+                <span>SCAN RESULTS</span><h2 id="scanCount">—</h2><small>Detection records</small>
+            </article>
+            <article class="stat-card glass">
+                <span>MODEL REPORTS</span><h2 id="reportCount">0</h2><small>Saved impact analyses</small>
+            </article>
+            <article class="stat-card glass">
+                <span>API STATUS</span><h2 id="apiStatus">Checking</h2><small>Backend availability</small>
+            </article>
+        </section>
 
-            <div class="sidebar-footer">
-                <span class="status-dot"></span>
-                <span>TrustTrace API</span>
-                <span id="connectionStatus">Checking...</span>
-            </div>
-        </aside>
+        <section id="viewContent"></section>
 
-        <main class="main-content">
+        <footer>TrustTrace AI — Detection supports human review. Flagged records are never automatically classified as malicious.</footer>
+    </main>
+</div>
 
-            <header class="topbar">
-                <div>
-                    <p class="eyebrow">MODEL INTEGRITY ANALYSIS</p>
-                    <h1>Model Impact Dashboard</h1>
-                    <p class="subtitle">
-                        Evaluate how silent data manipulation affects machine learning models.
-                    </p>
-                </div>
-                <div class="topbar-badge">Member 4 · Model Impact</div>
-            </header>
-
-            <section id="overview" class="overview-section">
-                <div class="section-heading">
-                    <h2>Overview</h2>
-                    <p>Analyze model performance using clean and manipulated training data.</p>
-                </div>
-
-                <div class="overview-grid">
-                    <div class="stat-card">
-                        <span class="stat-label">Models Evaluated</span>
-                        <h3 id="modelsEvaluated">0</h3>
-                        <span class="stat-description">Machine learning models</span>
-                    </div>
-
-                    <div class="stat-card">
-                        <span class="stat-label">Reports Generated</span>
-                        <h3 id="reportsGenerated">0</h3>
-                        <span class="stat-description">Saved analysis reports</span>
-                    </div>
-
-                    <div class="stat-card">
-                        <span class="stat-label">Evaluation Dataset</span>
-                        <h3>Untouched</h3>
-                        <span class="stat-description">Same test data for both models</span>
-                    </div>
-                </div>
-            </section>
-
-            <section id="comparison" class="comparison-section">
-                <div class="section-heading">
-                    <h2>Run Model Comparison</h2>
-                    <p>Provide the datasets required to evaluate the impact of manipulation.</p>
-                </div>
-
-                <div class="analysis-card">
-
-                    <div class="input-group">
-                        <label for="targetColumn">Target Column</label>
-                        <input
-                            type="text"
-                            id="targetColumn"
-                            placeholder="Example: label"
-                            value="label"
-                        >
-                    </div>
-
-                    <div class="dataset-grid">
-                        <div class="input-group">
-                            <label for="cleanData">Clean Training Data</label>
-                            <textarea
-                                id="cleanData"
-                                rows="9"
-                                placeholder='Paste clean training data as a JSON array...'
-                            ></textarea>
-                        </div>
-
-                        <div class="input-group">
-                            <label for="manipulatedData">Manipulated Training Data</label>
-                            <textarea
-                                id="manipulatedData"
-                                rows="9"
-                                placeholder='Paste manipulated training data as a JSON array...'
-                            ></textarea>
-                        </div>
-                    </div>
-
-                    <div class="input-group">
-                        <label for="testData">Untouched Test Data</label>
-                        <textarea
-                            id="testData"
-                            rows="7"
-                            placeholder='Paste test data as a JSON array...'
-                        ></textarea>
-                        <small>
-                            The same untouched test dataset is used to evaluate both models.
-                        </small>
-                    </div>
-
-                    <div class="form-actions">
-                        <button type="button" id="sampleDataBtn" class="secondary-button">
-                            Load Sample Data
-                        </button>
-
-                        <button type="button" id="compareBtn" class="primary-button">
-                            Run Comparison
-                        </button>
-                    </div>
-
-                    <p id="analysisMessage" class="message" aria-live="polite"></p>
-                </div>
-            </section>
-
-            <section id="results" class="results-section" hidden>
-                <div class="section-heading">
-                    <h2>Comparison Results</h2>
-                    <p>Performance metrics for clean and manipulated training conditions.</p>
-                </div>
-
-                <div id="resultsContent"></div>
-            </section>
-
-            <section id="reports" class="reports-section">
-                <div class="section-heading">
-                    <h2>Report History</h2>
-                    <p>Previously generated model impact reports stored in the database.</p>
-                </div>
-
-                <div class="analysis-card">
-                    <div class="reports-header">
-                        <h3>Saved Reports</h3>
-                        <button type="button" id="refreshReportsBtn" class="secondary-button">
-                            Refresh Reports
-                        </button>
-                    </div>
-
-                    <div id="reportsList">
-                        <p class="empty-state">Loading reports...</p>
-                    </div>
-                </div>
-            </section>
-
-            <footer class="footer">
-                <p>TrustTrace AI · Provenance-Aware Machine Learning Integrity</p>
-            </footer>
-
-        </main>
-    </div>
-
-    <script src="js/app.js"></script>
+<script src="js/app.js"></script>
 </body>
 </html>
