@@ -1,10 +1,12 @@
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
 
 class ProvenanceEvent(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     event_id: int
     dataset_id: str
     version_id: Optional[int] = None
@@ -14,6 +16,8 @@ class ProvenanceEvent(BaseModel):
 
 
 class DatasetVersion(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     version_id: int
     dataset_id: str
     version_number: int
@@ -34,3 +38,4 @@ class ProvenanceGraph(BaseModel):
     dataset_id: str
     nodes: List[Dict[str, Any]]
     edges: List[Dict[str, Any]]
+
