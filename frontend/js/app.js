@@ -262,7 +262,7 @@ function renderCompare() {
   viewContent.innerHTML = `
     <div class="section-head">
       <div>
-        <div class="tag">Member 4 · Model Impact</div>
+        <div class="tag"> · Model Impact</div>
         <h2>Clean vs Manipulated Data</h2>
         <p>Evaluate both models against the same untouched test dataset.</p>
       </div>
