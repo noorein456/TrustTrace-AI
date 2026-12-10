@@ -39,26 +39,33 @@ def create_dataset_version(
         if last_version else 1
     )
 
-    version = DatasetVersion(
-        dataset_id=dataset_id,
-        version_number=version_number,
-        file_hash=file_hash,
-        hash_algorithm="SHA-256"
-    )
+    try:
+        version = DatasetVersion(
+            dataset_id=dataset_id,
+            version_number=version_number,
+            file_hash=file_hash,
+            hash_algorithm="SHA-256"
+        )
 
-    db.add(version)
-    db.commit()
-    db.refresh(version)
+        db.add(version)
+        db.flush()
 
-    record_provenance_event(
-        db,
-        dataset_id,
-        "VERSION_CREATED",
-        f"Created dataset version {version_number}",
-        version.id
-    )
+        event = ProvenanceEvent(
+            dataset_id=dataset_id,
+            version_id=version.id,
+            event_type="VERSION_CREATED",
+            description=f"Created dataset version {version_number}"
+        )
 
-    return version
+        db.add(event)
+        db.commit()
+        db.refresh(version)
+
+        return version
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 def record_provenance_event(
@@ -134,3 +141,5 @@ def create_provenance_graph(events: list):
             for source, target in graph.edges()
         ]
     }
+
+
