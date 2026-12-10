@@ -425,3 +425,76 @@ select {
   }
 }
 
+/* Coming soon module screens */
+
+.coming-soon-panel {
+  padding: 38px;
+  min-height: 350px;
+  background: linear-gradient(
+    135deg,
+    rgba(24, 52, 62, 0.8),
+    rgba(12, 27, 39, 0.95)
+  );
+  border: 1px solid rgba(83, 235, 211, 0.18);
+}
+
+.coming-icon {
+  font-size: 42px;
+  margin-bottom: 18px;
+}
+
+.coming-soon-panel h2 {
+  font-size: 28px;
+  margin: 20px 0 10px;
+}
+
+.coming-soon-panel h3 {
+  margin-top: 30px;
+}
+
+.coming-features {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.coming-feature {
+  padding: 16px;
+  border-radius: 12px;
+  background: rgba(80, 220, 205, 0.07);
+  border: 1px solid rgba(80, 220, 205, 0.13);
+  color: #c8e6e5;
+  font-size: 14px;
+}
+
+.coming-feature span {
+  color: #63f5dc;
+  margin-right: 7px;
+}
+
+.coming-footer {
+  margin-top: 30px;
+  color: #9bb8bb;
+  font-size: 13px;
+}
+
+.coming-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e8b75c;
+  margin-right: 8px;
+}
+
+@media (max-width: 768px) {
+  .coming-features {
+    grid-template-columns: 1fr;
+  }
+
+  .coming-soon-panel {
+    padding: 22px;
+  }
+}
+
