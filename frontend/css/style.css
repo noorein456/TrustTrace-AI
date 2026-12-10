@@ -312,3 +312,116 @@ textarea:focus {
   border-color: #63f5dc !important;
   box-shadow: 0 0 0 3px rgba(83, 235, 211, 0.1);
 }
+
+
+/* =====================================
+   TRUSTTRACE AI — TYPOGRAPHY UPGRADE
+===================================== */
+
+/* Main page heading */
+.topbar h1,
+#pageTitle {
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: -1px;
+}
+
+/* Section headings */
+.section-head h2 {
+  font-size: 27px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+/* Panel headings */
+.panel h2 {
+  font-size: 25px;
+  font-weight: 700;
+}
+
+.panel h3 {
+  font-size: 21px;
+  font-weight: 650;
+  margin-bottom: 14px;
+}
+
+.panel h4 {
+  font-size: 18px;
+}
+
+/* Form labels */
+.field label {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: #d9eeee;
+  margin-bottom: 10px;
+}
+
+/* General descriptions */
+.section-head p,
+.panel p {
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+/* Input fields */
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+/* Small category tags */
+.tag {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  padding: 7px 12px;
+}
+
+/* Navigation */
+.nav-link {
+  font-size: 15px;
+  padding: 15px 17px;
+}
+
+/* Statistics */
+.stat-card h2,
+.stat-card strong {
+  font-size: 29px;
+}
+
+/* Buttons */
+.btn {
+  font-size: 14px;
+  padding: 14px 22px;
+}
+
+/* Upload status */
+#datasetSummary,
+#cleanStatus,
+#manipulatedStatus,
+#testStatus {
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+/* Mobile adjustments */
+@media (max-width: 768px) {
+  .topbar h1,
+  #pageTitle {
+    font-size: 30px;
+  }
+
+  .section-head h2 {
+    font-size: 23px;
+  }
+
+  .panel h3 {
+    font-size: 19px;
+  }
+}
+
