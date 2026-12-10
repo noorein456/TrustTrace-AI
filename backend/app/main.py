@@ -1,4 +1,5 @@
-
+from backend.app.database.connection import Base, engine
+from backend.app.modules.member4_model_impact.models import ModelImpactReport
 from fastapi import FastAPI
 
 from backend.app.modules.member4_model_impact.routers.model_impact_routes import (
@@ -23,6 +24,10 @@ def root():
         "message": "TrustTrace AI API is running",
         "status": "healthy",
     }
+
+@app.on_event("startup")
+def create_database_tables():
+    Base.metadata.create_all(bind=engine)
 
 
 @app.get("/health")
