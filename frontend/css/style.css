@@ -189,3 +189,126 @@ footer { text-align: center; color: #65758a; font-size: 10px; padding: 30px 0 8p
     .grid-two, .grid-three { grid-template-columns: 1fr; }
     .panel { padding: 16px; }
 }
+
+/* =====================================
+   TRUSTTRACE AI — INTERACTIVE BUTTONS
+===================================== */
+
+.btn {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(83, 235, 211, 0.35);
+  border-radius: 12px;
+  padding: 13px 23px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: all 0.28s ease;
+}
+
+.btn.primary {
+  color: #041c20;
+  background: linear-gradient(120deg, #63f5dc, #36cbbd, #80ffe6);
+  background-size: 200% 200%;
+  box-shadow: 0 0 18px rgba(66, 237, 211, 0.16);
+}
+
+.btn.primary:hover {
+  transform: translateY(-3px);
+  background-position: 100% 50%;
+  box-shadow:
+    0 8px 25px rgba(66, 237, 211, 0.28),
+    0 0 12px rgba(66, 237, 211, 0.2);
+}
+
+.btn.secondary {
+  color: #83f8e5;
+  background: rgba(58, 211, 194, 0.08);
+  border: 1px solid rgba(83, 235, 211, 0.3);
+}
+
+.btn.secondary:hover {
+  color: #071d20;
+  background: #63e9d5;
+  border-color: #63e9d5;
+  transform: translateY(-3px);
+  box-shadow: 0 7px 20px rgba(66, 237, 211, 0.2);
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Upload controls */
+
+input[type="file"] {
+  width: 100%;
+  padding: 13px;
+  margin-top: 12px;
+  border: 1px dashed rgba(83, 235, 211, 0.4);
+  border-radius: 12px;
+  background: rgba(63, 224, 207, 0.055);
+  color: #b7d4d5;
+  font-family: inherit;
+  cursor: pointer;
+  transition: 0.25s ease;
+}
+
+input[type="file"]:hover {
+  border-color: #62f5dc;
+  background: rgba(63, 224, 207, 0.12);
+}
+
+input[type="file"]::file-selector-button {
+  padding: 9px 15px;
+  margin-right: 12px;
+  border: none;
+  border-radius: 8px;
+  background: linear-gradient(120deg, #63f5dc, #36cbbd);
+  color: #041c20;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Navigation interaction */
+
+.nav-link {
+  transition: all 0.25s ease;
+}
+
+.nav-link:hover {
+  transform: translateX(5px);
+  background: rgba(79, 229, 207, 0.09);
+  color: #75f5df;
+}
+
+/* Dataset cards */
+
+.grid-three .panel {
+  transition: transform 0.28s ease, border-color 0.28s ease,
+              box-shadow 0.28s ease;
+}
+
+.grid-three .panel:hover {
+  transform: translateY(-5px);
+  border-color: rgba(83, 235, 211, 0.45);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
+}
+
+/* Focus effects */
+
+input:focus,
+textarea:focus {
+  outline: none;
+  border-color: #63f5dc !important;
+  box-shadow: 0 0 0 3px rgba(83, 235, 211, 0.1);
+}
