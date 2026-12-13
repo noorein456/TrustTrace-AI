@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.database.connection import get_db
 from backend.app.database.models import DatasetVersion
-from app.modules.member2_provenance.services import (
+from backend.app.modules.member2_provenance.services import (
     get_dataset_versions,
     get_provenance_events,
     compare_hashes,
