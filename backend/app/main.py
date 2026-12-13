@@ -3,8 +3,24 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+# Shared database
 from backend.app.database.connection import Base, engine
+
+# Import all database models before create_all()
+from backend.app.database.models import (
+    Dataset,
+    DatasetVersion,
+    ProvenanceEvent,
+)
 from backend.app.modules.member4_model_impact.models import ModelImpactReport
+
+# Member routers
+from backend.app.modules.member1_dataset.router import (
+    router as dataset_router,
+)
+from backend.app.modules.member2_provenance.router import (
+    router as provenance_router,
+)
 from backend.app.modules.member4_model_impact.routers.model_impact_routes import (
     router as model_impact_router,
 )
@@ -12,22 +28,23 @@ from backend.app.modules.member4_model_impact.routers.model_impact_routes import
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Create database tables when the application starts.
     Base.metadata.create_all(bind=engine)
     yield
-    # Application shutdown handling can go here.
 
 
 app = FastAPI(
     title="TrustTrace AI",
     description=(
         "A provenance-aware framework for detecting and "
-        "assessing silent data manipulation in ML pipelines."
+        "assessing silent data manipulation in ML training pipelines."
     ),
     version="1.0.0",
     lifespan=lifespan,
 )
 
+# Register existing member routers
+app.include_router(dataset_router)
+app.include_router(provenance_router)
 app.include_router(model_impact_router)
 
 
