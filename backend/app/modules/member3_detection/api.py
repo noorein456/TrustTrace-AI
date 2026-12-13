@@ -1,17 +1,27 @@
-"""FastAPI application exposing dataset detection."""
-from __future__ import annotations
+
+"""Member 3 detection router integrated with the central API."""
+
 from pathlib import Path
-from typing import Optional
+import json
 import re
+
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+
+from backend.app.modules.member1_dataset.service import (
+    ORIGINAL_DIR,
+    PROCESSED_DIR,
+)
 from .detector import DetectionConfig, detect_records
 from .simulations import simulate_attack
 
-app = FastAPI(title="TrustTrace AI — Suspicious Data Detection", version="1.0.0",
-              description="Member 3 module: anomaly and label-consistency scoring.")
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+router = APIRouter(
+    prefix="/api/datasets",
+    tags=["Member 3 - Detection"],
+)
+
 
 class DetectRequest(BaseModel):
     threshold: float = Field(default=0.60, ge=0, le=1)
@@ -20,42 +30,72 @@ class DetectRequest(BaseModel):
     weight_anomaly: float = Field(default=0.50, ge=0, le=1)
     weight_label: float = Field(default=0.35, ge=0, le=1)
     weight_missing: float = Field(default=0.15, ge=0, le=1)
-    attack_simulation: Optional[str] = Field(default=None, description="Optional simulation on an in-memory copy")
+    attack_simulation: str | None = None
     attack_fraction: float = Field(default=0.1, gt=0, le=1)
 
-@app.get("/health")
-def health():
-    return {"status": "ok", "module": "trusttrace-member3"}
 
-@app.post("/api/datasets/{dataset_id}/detect")
-def detect_dataset(dataset_id: str, request: Optional[DetectRequest] = None):
+@router.post("/{dataset_id}/detect")
+def detect_dataset(
+    dataset_id: str,
+    request: DetectRequest | None = None,
+):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", dataset_id):
-        raise HTTPException(status_code=400, detail="dataset_id may contain only letters, numbers, underscore, and hyphen")
-    path = DATA_DIR / f"{dataset_id}.csv"
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail=f"dataset '{dataset_id}' was not found")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid dataset ID",
+        )
+
+    meta_path = ORIGINAL_DIR / f"{dataset_id}.meta.json"
+    processed_path = PROCESSED_DIR / f"{dataset_id}_processed.csv"
+
+    if not meta_path.exists():
+        raise HTTPException(status_code=404, detail="Dataset not found")
+
+    if not processed_path.exists():
+        raise HTTPException(
+            status_code=409,
+            detail="Preprocess the dataset before running detection",
+        )
+
     req = request or DetectRequest()
+
     try:
-        data = pd.read_csv(path)
-        # If requested, simulate on an isolated copy. The source CSV is read-only.
+        metadata = json.loads(meta_path.read_text())
+        data = pd.read_csv(processed_path)
+
         if req.attack_simulation:
-            data = simulate_attack(data, req.attack_simulation, fraction=req.attack_fraction)
-        cfg = DetectionConfig(contamination=req.contamination, neighbors=req.neighbors, threshold=req.threshold,
-                              weight_anomaly=req.weight_anomaly, weight_label=req.weight_label,
-                              weight_missing=req.weight_missing)
-        records = detect_records(data, config=cfg)
+            data = simulate_attack(
+                data,
+                req.attack_simulation,
+                fraction=req.attack_fraction,
+            )
+
+        config = DetectionConfig(
+            contamination=req.contamination,
+            neighbors=req.neighbors,
+            threshold=req.threshold,
+            weight_anomaly=req.weight_anomaly,
+            weight_label=req.weight_label,
+            weight_missing=req.weight_missing,
+        )
+
+        records = detect_records(
+            data,
+            id_column="record_id",
+            label_column=metadata["target_column"],
+            config=config,
+        )
+
         return {
             "dataset_id": dataset_id,
             "record_count": len(records),
-            "review_required_count": sum(r["review_status"] == "review_required" for r in records),
-            "scoring": {"formula": f"{cfg.weight_anomaly}*anomaly + {cfg.weight_label}*label_inconsistency + {cfg.weight_missing}*missingness",
-                        "weights": {"isolation_forest_anomaly": cfg.weight_anomaly,
-                                    "knn_label_inconsistency": cfg.weight_label, "missingness": cfg.weight_missing},
-                        "threshold": req.threshold},
+            "review_required_count": sum(
+                record["review_status"] == "review_required"
+                for record in records
+            ),
             "simulation": req.attack_simulation,
             "records": records,
         }
-    except (ValueError, pd.errors.ParserError) as exc:
+
+    except (ValueError, KeyError, pd.errors.ParserError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"detection failed: {exc}") from exc
