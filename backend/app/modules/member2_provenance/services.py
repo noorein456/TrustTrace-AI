@@ -2,7 +2,7 @@
 import networkx as nx
 
 from sqlalchemy.orm import Session
-from app.database.models import Dataset, DatasetVersion, ProvenanceEvent
+from backend.app.database.models import Dataset, DatasetVersion, ProvenanceEvent
 
 
 def create_dataset(db: Session, dataset_id: str, filename: str):
