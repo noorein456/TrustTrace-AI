@@ -11,7 +11,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
-from app.database.connection import Base
+from backend.app.database.connection import Base
 
 
 class Dataset(Base):
