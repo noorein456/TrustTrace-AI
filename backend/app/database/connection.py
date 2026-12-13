@@ -25,6 +25,7 @@ DATABASE_URL = URL.create(
 # Create database engine
 engine = create_engine(
     DATABASE_URL,
+    echo=False,
     pool_pre_ping=True,
 )
 
