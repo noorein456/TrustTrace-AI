@@ -14,13 +14,22 @@ from backend.app.database.models import (
 )
 from backend.app.modules.member4_model_impact.models import ModelImpactReport
 
-# Member routers
+# Member 1 - Dataset
 from backend.app.modules.member1_dataset.router import (
     router as dataset_router,
 )
+
+# Member 2 - Provenance
 from backend.app.modules.member2_provenance.router import (
     router as provenance_router,
 )
+
+# Member 3 - Detection
+from backend.app.modules.member3_detection.api import (
+    router as detection_router,
+)
+
+# Member 4 - Model Impact
 from backend.app.modules.member4_model_impact.routers.model_impact_routes import (
     router as model_impact_router,
 )
@@ -42,20 +51,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Register existing member routers
+# Register all module routers
 app.include_router(dataset_router)
 app.include_router(provenance_router)
+app.include_router(detection_router)
 app.include_router(model_impact_router)
 
 
 @app.get("/")
 def root():
-    return {
-        "message": "TrustTrace AI API is running",
-        "status": "healthy",
-    }
+    return {"message": "Welcome to TrustTrace AI API"}
 
 
 @app.get("/health")
-def health_check():
+def health():
     return {"status": "healthy"}
