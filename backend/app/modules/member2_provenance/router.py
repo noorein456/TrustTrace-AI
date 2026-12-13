@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.database.connection import get_db
-from app.database.models import DatasetVersion
+from backend.app.database.connection import get_db
+from backend.app.database.models import DatasetVersion
 from app.modules.member2_provenance.services import (
     get_dataset_versions,
     get_provenance_events,
