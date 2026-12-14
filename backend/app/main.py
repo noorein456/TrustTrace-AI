@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 # Shared database
 from backend.app.database.connection import Base, engine
@@ -50,7 +51,17 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
-
+# Allow the local frontend to communicate with the backend
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:5500",
+        "http://localhost:5500",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 # Register all module routers
 app.include_router(dataset_router)
 app.include_router(provenance_router)
