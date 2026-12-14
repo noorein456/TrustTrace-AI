@@ -618,56 +618,116 @@ async function runDetection() {
     }
 }
 
+
 function displayDetectionResults(result, containerId) {
     const container = document.getElementById(containerId);
     if (!container) return;
 
-    const records = result.records || result.flagged_records || result.results || [];
-    const total = result.record_count ?? result.original_record_count ?? "—";
-    const flagged = result.review_required_count ?? records.length;
+    const records = result.records || [];
+    const total = result.record_count ?? result.original_record_count ?? records.length;
+
+    const flaggedRecords = records.filter(record =>
+        record.review_status === "review_required"
+    );
+
+    const notFlaggedRecords = records.filter(record =>
+        record.review_status === "not_flagged"
+    );
+
+    const flaggedCount = result.review_required_count ?? flaggedRecords.length;
 
     const recordRows = records.slice(0, 50).map((record, index) => {
-        const id = record.record_id ?? record.id ?? record.index ?? index + 1;
-        const score = record.risk_score ?? record.anomaly_score ?? record.score;
-        const reason = record.reason ?? record.reasons ?? record.flags ?? "Requires review";
+        const recordId = record.record_id ?? index + 1;
+        const score = Number(record.suspiciousness_score ?? 0);
+        const explanation = record.explanation || "No explanation provided.";
+        const status = record.review_status || "unknown";
+
+        const statusLabel = status === "review_required"
+            ? "Review required"
+            : status === "not_flagged"
+                ? "Not flagged"
+                : humanize(status);
+
+        const statusClass = status === "review_required"
+            ? "tag"
+            : "tag";
 
         return `
             <tr>
-                <td>${escapeHTML(id)}</td>
-                <td>${score !== undefined ? escapeHTML(formatNumber(score, 4)) : "—"}</td>
-                <td>${escapeHTML(Array.isArray(reason) ? reason.join(", ") : reason)}</td>
-                <td><span class="tag">Review required</span></td>
+                <td>${escapeHTML(recordId)}</td>
+                <td>${escapeHTML(formatPercent(score))}</td>
+                <td>${escapeHTML(explanation)}</td>
+                <td><span class="${statusClass}">${escapeHTML(statusLabel)}</span></td>
             </tr>
         `;
     }).join("");
 
     container.innerHTML = `
         <div class="panel glass">
-            <h3>Detection summary</h3>
+            <h3>Detection results</h3>
+
             <div class="grid-three">
-                ${resultCard("Records analysed", formatNumber(total, 0))}
-                ${resultCard("Flagged for review", formatNumber(flagged, 0))}
-                ${resultCard("Records returned", formatNumber(records.length, 0))}
+                ${resultCard(
+                    "Records analysed",
+                    formatNumber(total, 0),
+                    "Total dataset records examined"
+                )}
+
+                ${resultCard(
+                    "Flagged for review",
+                    formatNumber(flaggedCount, 0),
+                    "Records requiring further investigation"
+                )}
+
+                ${resultCard(
+                    "Not flagged",
+                    formatNumber(notFlaggedRecords.length, 0),
+                    "Records not flagged by the detector"
+                )}
             </div>
-            <p class="notice">A flagged record is a potential anomaly. Human verification is required before concluding that manipulation occurred.</p>
+
+            <p class="notice">
+                A suspiciousness score indicates how strongly a record
+                matches the detector's anomaly criteria. It is not a
+                probability of fraud or proof of malicious manipulation.
+            </p>
         </div>
 
         <div class="panel glass">
-            <h3>Records requiring review</h3>
+            <h3>Record-level analysis</h3>
+
             ${records.length ? `
                 <div class="table-wrap">
                     <table class="data-table">
                         <thead>
-                            <tr><th>Record</th><th>Risk / anomaly score</th><th>Reason</th><th>Status</th></tr>
+                            <tr>
+                                <th>Record ID</th>
+                                <th>Suspiciousness score</th>
+                                <th>Detection explanation</th>
+                                <th>Review status</th>
+                            </tr>
                         </thead>
-                        <tbody>${recordRows}</tbody>
+
+                        <tbody>
+                            ${recordRows}
+                        </tbody>
                     </table>
                 </div>
-                ${records.length > 50 ? `<p class="notice">Showing the first 50 records out of ${records.length} returned records.</p>` : ""}
-            ` : `<p class="empty">The detection API did not return individual flagged records. Check the summary above.</p>`}
+
+                ${records.length > 50
+                    ? `<p class="notice">
+                        Showing the first 50 of ${records.length} returned records.
+                    </p>`
+                    : ""}
+            ` : `
+                <p class="empty">
+                    No individual records were returned by the detection API.
+                </p>
+            `}
         </div>
     `;
 }
+
 
 /* -------------------- SIMULATION -------------------- */
 
