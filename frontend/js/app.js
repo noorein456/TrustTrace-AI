@@ -641,18 +641,27 @@ async function runDetection() {
     }
 }
 
+/*
+ * Displays only records flagged for review.
+ * No arbitrary first-50-record limit is applied.
+ */
 function displayDetectionResults(result, containerId) {
     const container = document.getElementById(containerId);
     if (!container) return;
 
-    const records = result.records || [];
+    const records = Array.isArray(result.records)
+        ? result.records
+        : [];
+
+    const isFlagged = record =>
+        record.review_status === "review_required" ||
+        record.review_required === true ||
+        record.flagged === true;
+
+    const flaggedRecords = records.filter(isFlagged);
 
     const total = Number(
-        result.record_count ?? records.length
-    );
-
-    const flaggedRecords = records.filter(
-        record => record.review_status === "review_required"
+        result.record_count ?? result.total_records ?? records.length
     );
 
     const flaggedCount = Number(
@@ -667,23 +676,18 @@ function displayDetectionResults(result, containerId) {
         ? (flaggedCount / total) * 100
         : 0;
 
-    const recordRows = records.slice(0, 50).map((record, index) => {
+    const recordRows = flaggedRecords.map((record, index) => {
         const recordId = record.record_id ?? index + 1;
-        const score = Number(record.suspiciousness_score ?? 0);
+        const score = record.suspiciousness_score ??
+            record.anomaly_score ??
+            record.score ??
+            0;
 
         const explanation = Array.isArray(record.explanation)
             ? record.explanation.join("; ")
-            : record.explanation || "No explanation provided.";
-
-        const status = record.review_status || "unknown";
-
-        const statusLabel = status === "review_required"
-            ? "Review required"
-            : status === "not_flagged"
-                ? "Not flagged"
-                : humanize(status);
-
-        const indicator = record.indicators || {};
+            : record.explanation ||
+              record.reason ||
+              "The detector identified an unusual pattern.";
 
         return `
             <tr>
@@ -691,7 +695,7 @@ function displayDetectionResults(result, containerId) {
                 <td>${escapeHTML(formatPercent(score))}</td>
                 <td>${escapeHTML(explanation)}</td>
                 <td>
-                    <span class="tag">${escapeHTML(statusLabel)}</span>
+                    <span class="tag">Review required</span>
                 </td>
             </tr>
         `;
@@ -700,6 +704,46 @@ function displayDetectionResults(result, containerId) {
     const labelExplanation = result.label_consistency_available
         ? "Label consistency was also evaluated."
         : "No target column was provided, so the scan evaluated feature patterns and missingness without label comparison.";
+
+    let recordsSection = "";
+
+    if (flaggedRecords.length > 0) {
+        recordsSection = `
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Record ID</th>
+                            <th>Suspiciousness score</th>
+                            <th>Why it was flagged</th>
+                            <th>Review status</th>
+                        </tr>
+                    </thead>
+                    <tbody>${recordRows}</tbody>
+                </table>
+            </div>
+
+            <p class="notice">
+                Showing all ${flaggedRecords.length} flagged records returned by the detector.
+                Records that were not flagged are excluded from this table.
+            </p>
+        `;
+    } else if (flaggedCount > 0) {
+        recordsSection = `
+            <p class="notice">
+                The detector reports ${formatNumber(flaggedCount, 0)} records
+                requiring review, but did not return their individual record
+                details. The summary is shown above; the backend response
+                needs to include the flagged record details to display them here.
+            </p>
+        `;
+    } else {
+        recordsSection = `
+            <p class="notice success">
+                No records were flagged for review in this scan.
+            </p>
+        `;
+    }
 
     container.innerHTML = `
         <div class="panel glass">
@@ -757,39 +801,28 @@ function displayDetectionResults(result, containerId) {
         </div>
 
         <div class="panel glass">
-            <h3>Record-level analysis</h3>
-
-            ${records.length ? `
-                <div class="table-wrap">
-                    <table class="data-table">
-                        <thead>
-                            <tr>
-                                <th>Record ID</th>
-                                <th>Suspiciousness score</th>
-                                <th>Why it was flagged</th>
-                                <th>Review status</th>
-                            </tr>
-                        </thead>
-
-                        <tbody>${recordRows}</tbody>
-                    </table>
-                </div>
-
-                ${records.length > 50
-                    ? `<p class="notice">
-                        Showing the first 50 of ${records.length} records.
-                    </p>`
-                    : ""}
-            ` : `
-                <p class="empty">
-                    No individual records were returned by the detection API.
-                </p>
-            `}
+            <h3>Flagged records requiring review</h3>
+            ${recordsSection}
         </div>
     `;
 }
 
 /* -------------------- SIMULATION -------------------- */
+
+function getSimulationDescription(attackType) {
+    const descriptions = {
+        feature_manipulation:
+            "Feature manipulation changes selected values in existing records. For example, a property's recorded value could be artificially increased or decreased. This helps test whether TrustTrace can identify unusual changes to existing data.",
+
+        data_injection:
+            "Data injection adds new records to a dataset. In this simulation, copies of selected existing records are created and their feature values are altered. This represents a situation where fabricated or manipulated records are inserted into a dataset.",
+
+        label_flipping:
+            "Label flipping changes the category or outcome assigned to existing records. For example, a record labelled Low could be changed to High. This simulates incorrect labels being introduced into machine-learning training data."
+    };
+
+    return descriptions[attackType] || "Select a simulation scenario to see its explanation.";
+}
 
 function renderSimulate() {
     if (!requireDataset()) return;
@@ -823,6 +856,13 @@ function renderSimulate() {
                 </select>
             </div>
 
+            <div class="panel glass" id="simulationExplanation">
+                <h3>What does feature manipulation mean?</h3>
+                <p>${escapeHTML(
+                    getSimulationDescription("feature_manipulation")
+                )}</p>
+            </div>
+
             <p class="notice">
                 Label flipping is available only when a target column
                 is associated with the dataset. Feature manipulation
@@ -842,11 +882,30 @@ function renderSimulate() {
         <div id="simulationResults"></div>
         <div id="simulationDetectionResults"></div>
     `;
+
+    const attackSelect = document.getElementById("attackType");
+
+    attackSelect.addEventListener("change", () => {
+        const selectedType = attackSelect.value;
+        const description = getSimulationDescription(selectedType);
+
+        const titles = {
+            feature_manipulation: "What does feature manipulation mean?",
+            data_injection: "What does data injection mean?",
+            label_flipping: "What does label flipping mean?"
+        };
+
+        document.getElementById("simulationExplanation").innerHTML = `
+            <h3>${escapeHTML(titles[selectedType])}</h3>
+            <p>${escapeHTML(description)}</p>
+        `;
+    });
 }
 
 async function runSimulation() {
     const button = document.getElementById("runSimulationButton");
     const attackType = document.getElementById("attackType").value;
+    const description = getSimulationDescription(attackType);
 
     setLoading(button, true, "Running simulation...");
 
@@ -896,6 +955,11 @@ async function runSimulation() {
                         formatNumber(result.review_required_count ?? 0, 0),
                         "Records requiring further inspection"
                     )}
+                </div>
+
+                <div class="panel glass">
+                    <h3>What happened in this simulation?</h3>
+                    <p>${escapeHTML(description)}</p>
                 </div>
 
                 <p class="notice">
