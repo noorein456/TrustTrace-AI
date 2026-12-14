@@ -2,9 +2,13 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
-from trusttrace.detector import DetectionConfig, detect_records
-from trusttrace.simulations import simulate_attack
-from trusttrace.api import app
+
+from backend.app.modules.member3_detection.detector import (
+    DetectionConfig,
+    detect_records,
+)
+from backend.app.modules.member3_detection.simulations import simulate_attack
+from backend.app.main import app
 
 DATA = Path(__file__).parents[1] / "data" / "sample_dataset.csv"
 
