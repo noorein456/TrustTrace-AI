@@ -65,10 +65,11 @@ def detect_dataset(
 
         if req.attack_simulation:
             data = simulate_attack(
-                data,
-                req.attack_simulation,
-                fraction=req.attack_fraction,
-            )
+                 data,
+                 req.attack_simulation,
+                 fraction=req.attack_fraction,
+                 label_column=metadata["target_column"],
+             )
 
         config = DetectionConfig(
             contamination=req.contamination,
