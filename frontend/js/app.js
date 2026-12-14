@@ -48,6 +48,7 @@ function setNotice(id, message, type = "") {
 
 function setLoading(button, loading, originalText = "Please wait...") {
     if (!button) return;
+
     if (loading) {
         button.dataset.originalText = button.textContent;
         button.disabled = true;
@@ -79,13 +80,9 @@ async function apiRequest(path, options = {}) {
     }
 
     if (!response.ok) {
-        let message = "";
-
-        if (typeof data === "string") {
-            message = data;
-        } else {
-            message = data.detail || data.message || JSON.stringify(data);
-        }
+        const message = typeof data === "string"
+            ? data
+            : data.detail || data.message || JSON.stringify(data);
 
         throw new Error(`${response.status}: ${message}`);
     }
@@ -99,7 +96,9 @@ function saveDatasets() {
 }
 
 function rememberDataset(dataset) {
-    const index = datasets.findIndex(item => item.dataset_id === dataset.dataset_id);
+    const index = datasets.findIndex(
+        item => item.dataset_id === dataset.dataset_id
+    );
 
     if (index >= 0) {
         datasets[index] = { ...datasets[index], ...dataset };
@@ -122,31 +121,42 @@ function requireDataset() {
         navigateTo("datasets");
         return false;
     }
+
     return true;
 }
 
 function formatNumber(value, digits = 2) {
     const number = Number(value);
+
     if (!Number.isFinite(number)) return value ?? "—";
+
     return number.toLocaleString(undefined, {
         maximumFractionDigits: digits
     });
 }
 
 function formatPercent(value) {
-    if (value === null || value === undefined || value === "") return "—";
+    if (value === null || value === undefined || value === "") {
+        return "—";
+    }
 
     let number = Number(value);
+
     if (!Number.isFinite(number)) return escapeHTML(value);
 
     if (number <= 1) number *= 100;
+
     return `${number.toFixed(2)}%`;
 }
 
 function formatDate(value) {
     if (!value) return "—";
+
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+
+    return Number.isNaN(date.getTime())
+        ? String(value)
+        : date.toLocaleString();
 }
 
 function objectTable(object, limit = 30) {
@@ -158,7 +168,9 @@ function objectTable(object, limit = 30) {
         ? object.slice(0, limit).map((value, index) => [index + 1, value])
         : Object.entries(object).slice(0, limit);
 
-    if (!entries.length) return `<p class="empty">No records available.</p>`;
+    if (!entries.length) {
+        return `<p class="empty">No records available.</p>`;
+    }
 
     return `
         <div class="table-wrap">
@@ -207,16 +219,19 @@ function updateDashboardStats() {
     const scanCount = document.getElementById("scanCount");
     const reportCount = document.getElementById("reportCount");
 
-    if (datasetCount) datasetCount.textContent = datasets.length;
+    if (datasetCount) {
+        datasetCount.textContent = datasets.length;
+    }
 
     if (scanCount) {
         scanCount.textContent = latestScan
-            ? formatNumber(latestScan.review_required_count ?? latestScan.records?.length ?? 0, 0)
+            ? formatNumber(latestScan.review_required_count ?? 0, 0)
             : "—";
     }
 
     if (reportCount) {
-        reportCount.textContent = localStorage.getItem("trusttrace_report_count") || "0";
+        reportCount.textContent =
+            localStorage.getItem("trusttrace_report_count") || "0";
     }
 }
 
@@ -290,7 +305,7 @@ function renderDatasets() {
     viewContent.innerHTML = `
         ${sectionHeading(
             "Upload your dataset",
-            "Upload a CSV file to register it with TrustTrace AI. The backend stores the dataset and generates its fingerprint."
+            "Upload a CSV file. TrustTrace registers it, generates a SHA-256 fingerprint, and prepares it for integrity analysis."
         )}
 
         <div class="panel glass">
@@ -299,20 +314,22 @@ function renderDatasets() {
             <form id="uploadForm">
                 <div class="field">
                     <label for="datasetFile">Choose CSV dataset</label>
-                    <input type="file" id="datasetFile" accept=".csv,text/csv" required>
+                    <input type="file" id="datasetFile"
+                        accept=".csv,text/csv" required>
                 </div>
 
-                <div class="field">
-                    <label for="targetColumn">Target column</label>
-                    <input id="targetColumn" type="text"
-                        placeholder="Example: recovery_performance" required>
-                </div>
+                <p class="notice">
+                    You do not need to identify a target column.
+                    TrustTrace can scan feature patterns and missing values
+                    without requiring machine-learning labels.
+                </p>
 
                 <div class="actions">
                     <button class="btn btn-primary" id="uploadButton" type="submit">
                         Upload and Prepare Dataset
                     </button>
                 </div>
+
                 <div id="uploadStatus" aria-live="polite"></div>
             </form>
         </div>
@@ -327,7 +344,9 @@ function renderDatasets() {
 
     renderDatasetList();
 
-    document.getElementById("uploadForm").addEventListener("submit", uploadDataset);
+    document.getElementById("uploadForm")
+        .addEventListener("submit", uploadDataset);
+
     showActiveDatasetSummary();
 }
 
@@ -335,12 +354,10 @@ async function uploadDataset(event) {
     event.preventDefault();
 
     const fileInput = document.getElementById("datasetFile");
-    const targetInput = document.getElementById("targetColumn");
     const button = document.getElementById("uploadButton");
     const status = document.getElementById("uploadStatus");
 
     const file = fileInput.files[0];
-    const targetColumn = targetInput.value.trim();
 
     if (!file) {
         setNotice("uploadStatus", "Choose a CSV file first.", "error");
@@ -352,14 +369,8 @@ async function uploadDataset(event) {
         return;
     }
 
-    if (!targetColumn) {
-        setNotice("uploadStatus", "Enter the target column.", "error");
-        return;
-    }
-
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("target_column", targetColumn);
 
     setLoading(button, true, "Uploading dataset...");
     status.innerHTML = showNotice("Uploading CSV and registering dataset...");
@@ -379,19 +390,18 @@ async function uploadDataset(event) {
         const dataset = {
             dataset_id: datasetId,
             filename: uploadResult.filename || file.name,
-            target_column: uploadResult.target_column || targetColumn,
+            target_column: uploadResult.target_column || null,
             rows: uploadResult.rows ?? uploadResult.row_count ?? "—",
             columns: uploadResult.columns ?? uploadResult.column_count ?? "—",
-            file_hash: uploadResult.file_hash || uploadResult.sha256 || "",
-            version: uploadResult.version ?? 1,
+            file_hash: uploadResult.sha256 || uploadResult.file_hash || "",
+            version: uploadResult.version_number ?? uploadResult.version ?? 1,
             uploaded_at: new Date().toISOString()
         };
 
         rememberDataset(dataset);
 
         status.innerHTML = showNotice(
-            "CSV uploaded successfully. Preparing the dataset...",
-            "success"
+            "CSV uploaded successfully. Preparing the dataset..."
         );
 
         let profile = null;
@@ -420,13 +430,14 @@ async function uploadDataset(event) {
 
         dataset.profile = profile;
         dataset.preprocess = preprocess;
+
         rememberDataset(dataset);
 
         status.innerHTML = showNotice(
             preprocess
                 ? "Dataset uploaded and preprocessing completed successfully."
-                : "Dataset uploaded successfully. Preprocessing could not be completed automatically. Check the backend response.",
-            preprocess ? "success" : ""
+                : "Dataset uploaded, but preprocessing could not be completed. Check the backend response.",
+            preprocess ? "success" : "error"
         );
 
         showActiveDatasetSummary();
@@ -458,6 +469,7 @@ function showActiveDatasetSummary() {
     container.innerHTML = `
         <div class="panel glass">
             <h3>Active dataset</h3>
+
             <div class="grid-three">
                 ${resultCard("File name", dataset.filename || "—")}
                 ${resultCard("Rows", formatNumber(dataset.rows, 0))}
@@ -465,17 +477,26 @@ function showActiveDatasetSummary() {
             </div>
 
             <div style="margin-top:18px">
-                <p class="notice">Dataset ID: ${escapeHTML(dataset.dataset_id)}</p>
-                <p class="notice">Target column: ${escapeHTML(dataset.target_column || "—")}</p>
-                <p class="notice">Version: ${escapeHTML(dataset.version ?? "—")}</p>
+                <p class="notice">
+                    Dataset ID: ${escapeHTML(dataset.dataset_id)}
+                </p>
+                <p class="notice">
+                    Integrity scanning does not require a target column.
+                </p>
+                <p class="notice">
+                    Version: ${escapeHTML(dataset.version ?? "—")}
+                </p>
+
                 ${dataset.file_hash
                     ? `<p class="notice">SHA-256: ${escapeHTML(dataset.file_hash)}</p>`
                     : ""}
             </div>
 
             <div class="actions">
-                <button class="btn btn-secondary" onclick="navigateTo('scan')">Run detection</button>
-                <button class="btn btn-secondary" onclick="navigateTo('provenance')">View provenance</button>
+                <button class="btn btn-secondary"
+                    onclick="navigateTo('scan')">Run detection</button>
+                <button class="btn btn-secondary"
+                    onclick="navigateTo('provenance')">View provenance</button>
             </div>
         </div>
 
@@ -496,11 +517,19 @@ function renderPreprocessSummary(data) {
         <div class="grid-three">
             ${resultCard("Rows before", formatNumber(rowsBefore, 0))}
             ${resultCard("Rows after", formatNumber(rowsAfter, 0))}
-            ${resultCard("Rows removed", rowsBefore !== "—" && rowsAfter !== "—"
-                ? formatNumber(Number(rowsBefore) - Number(rowsAfter), 0)
-                : "—")}
+            ${resultCard(
+                "Rows removed",
+                rowsBefore !== "—" && rowsAfter !== "—"
+                    ? formatNumber(Number(rowsBefore) - Number(rowsAfter), 0)
+                    : "—"
+            )}
         </div>
-        ${data.notes ? `<p class="notice">${escapeHTML(Array.isArray(data.notes) ? data.notes.join("; ") : data.notes)}</p>` : ""}
+
+        ${data.notes
+            ? `<p class="notice">${escapeHTML(
+                Array.isArray(data.notes) ? data.notes.join("; ") : data.notes
+            )}</p>`
+            : ""}
     `;
 }
 
@@ -519,6 +548,7 @@ function renderDatasetList() {
                 <strong>${escapeHTML(dataset.filename || "Dataset")}</strong>
                 <p>${escapeHTML(dataset.dataset_id)} · ${escapeHTML(dataset.rows)} rows</p>
             </div>
+
             <button class="btn btn-secondary"
                 onclick="selectDataset('${escapeHTML(dataset.dataset_id)}')">
                 ${dataset.dataset_id === currentDatasetId ? "Selected" : "Use dataset"}
@@ -542,35 +572,33 @@ function renderScan() {
     viewContent.innerHTML = `
         ${sectionHeading(
             "Dataset integrity scan",
-            "Run the detection engine against the active prepared dataset. Flagged records require human review; they are not automatically declared malicious."
+            "TrustTrace examines the prepared dataset for unusual feature patterns and missing original values."
         )}
 
         <div class="panel glass">
-            <h3>Scan configuration</h3>
-            <p class="notice">Active dataset: ${escapeHTML(currentDatasetId)}</p>
+            <h3>Ready to scan</h3>
 
-            <div class="grid-two">
-                <div class="field">
-                    <label for="scanThreshold">Detection threshold</label>
-                    <input type="number" id="scanThreshold" min="0" max="1"
-                        step="0.05" value="0.6">
-                </div>
-                <div class="field">
-                    <label for="scanContamination">Expected contamination</label>
-                    <input type="number" id="scanContamination" min="0.01" max="0.5"
-                        step="0.01" value="0.08">
-                </div>
-                <div class="field">
-                    <label for="scanNeighbors">Neighbors</label>
-                    <input type="number" id="scanNeighbors" min="1" value="5">
-                </div>
-            </div>
+            <p class="notice">
+                Active dataset: ${escapeHTML(currentDatasetId)}
+            </p>
+
+            <p>
+                No technical configuration is needed. TrustTrace uses its
+                default detection settings and evaluates each record.
+            </p>
+
+            <p class="notice">
+                A flagged record is a record that deserves closer inspection.
+                It is not automatically proof of fraud or manipulation.
+            </p>
 
             <div class="actions">
-                <button class="btn btn-primary" id="runScanButton" onclick="runDetection()">
+                <button class="btn btn-primary" id="runScanButton"
+                    onclick="runDetection()">
                     Run integrity scan
                 </button>
             </div>
+
             <div id="scanStatus"></div>
         </div>
 
@@ -580,18 +608,13 @@ function renderScan() {
 
 async function runDetection() {
     const button = document.getElementById("runScanButton");
+
     setLoading(button, true, "Scanning dataset...");
 
-    setNotice("scanStatus", "The detection engine is analysing the prepared dataset...");
-
-    const body = {
-        threshold: Number(document.getElementById("scanThreshold").value),
-        contamination: Number(document.getElementById("scanContamination").value),
-        neighbors: Number(document.getElementById("scanNeighbors").value),
-        weight_anomaly: 0.5,
-        weight_label: 0.35,
-        weight_missing: 0.15
-    };
+    setNotice(
+        "scanStatus",
+        "TrustTrace is analysing the prepared dataset. This may take a little time for larger files."
+    );
 
     try {
         const result = await apiRequest(
@@ -599,7 +622,7 @@ async function runDetection() {
             {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body)
+                body: JSON.stringify({})
             }
         );
 
@@ -607,7 +630,7 @@ async function runDetection() {
         updateDashboardStats();
 
         document.getElementById("scanStatus").innerHTML =
-            showNotice("Detection completed successfully.", "success");
+            showNotice("Integrity scan completed successfully.", "success");
 
         displayDetectionResults(result, "scanResults");
 
@@ -618,28 +641,40 @@ async function runDetection() {
     }
 }
 
-
 function displayDetectionResults(result, containerId) {
     const container = document.getElementById(containerId);
     if (!container) return;
 
     const records = result.records || [];
-    const total = result.record_count ?? result.original_record_count ?? records.length;
 
-    const flaggedRecords = records.filter(record =>
-        record.review_status === "review_required"
+    const total = Number(
+        result.record_count ?? records.length
     );
 
-    const notFlaggedRecords = records.filter(record =>
-        record.review_status === "not_flagged"
+    const flaggedRecords = records.filter(
+        record => record.review_status === "review_required"
     );
 
-    const flaggedCount = result.review_required_count ?? flaggedRecords.length;
+    const flaggedCount = Number(
+        result.review_required_count ?? flaggedRecords.length
+    );
+
+    const notFlaggedCount = Number(
+        result.not_flagged_count ?? Math.max(0, total - flaggedCount)
+    );
+
+    const flaggedPercentage = total > 0
+        ? (flaggedCount / total) * 100
+        : 0;
 
     const recordRows = records.slice(0, 50).map((record, index) => {
         const recordId = record.record_id ?? index + 1;
         const score = Number(record.suspiciousness_score ?? 0);
-        const explanation = record.explanation || "No explanation provided.";
+
+        const explanation = Array.isArray(record.explanation)
+            ? record.explanation.join("; ")
+            : record.explanation || "No explanation provided.";
+
         const status = record.review_status || "unknown";
 
         const statusLabel = status === "review_required"
@@ -648,19 +683,23 @@ function displayDetectionResults(result, containerId) {
                 ? "Not flagged"
                 : humanize(status);
 
-        const statusClass = status === "review_required"
-            ? "tag"
-            : "tag";
+        const indicator = record.indicators || {};
 
         return `
             <tr>
                 <td>${escapeHTML(recordId)}</td>
                 <td>${escapeHTML(formatPercent(score))}</td>
                 <td>${escapeHTML(explanation)}</td>
-                <td><span class="${statusClass}">${escapeHTML(statusLabel)}</span></td>
+                <td>
+                    <span class="tag">${escapeHTML(statusLabel)}</span>
+                </td>
             </tr>
         `;
     }).join("");
+
+    const labelExplanation = result.label_consistency_available
+        ? "Label consistency was also evaluated."
+        : "No target column was provided, so the scan evaluated feature patterns and missingness without label comparison.";
 
     container.innerHTML = `
         <div class="panel glass">
@@ -670,26 +709,50 @@ function displayDetectionResults(result, containerId) {
                 ${resultCard(
                     "Records analysed",
                     formatNumber(total, 0),
-                    "Total dataset records examined"
+                    "Records examined by the detector"
                 )}
 
                 ${resultCard(
                     "Flagged for review",
                     formatNumber(flaggedCount, 0),
-                    "Records requiring further investigation"
+                    `${flaggedPercentage.toFixed(1)}% of analysed records`
                 )}
 
                 ${resultCard(
                     "Not flagged",
-                    formatNumber(notFlaggedRecords.length, 0),
-                    "Records not flagged by the detector"
+                    formatNumber(notFlaggedCount, 0),
+                    "Records below the review threshold"
                 )}
             </div>
 
             <p class="notice">
-                A suspiciousness score indicates how strongly a record
+                ${escapeHTML(labelExplanation)}
+            </p>
+
+            <p class="notice">
+                The suspiciousness score measures how strongly a record
                 matches the detector's anomaly criteria. It is not a
-                probability of fraud or proof of malicious manipulation.
+                probability of fraud and is not proof of malicious manipulation.
+            </p>
+        </div>
+
+        <div class="panel glass">
+            <h3>How to interpret the results</h3>
+
+            <p>
+                <strong>Flagged for review:</strong>
+                these records have unusual patterns that deserve investigation.
+            </p>
+
+            <p>
+                <strong>Not flagged:</strong>
+                these records did not cross the detector's review threshold.
+                This does not guarantee that they are completely free of issues.
+            </p>
+
+            <p>
+                <strong>Detection explanation:</strong>
+                describes the indicator that contributed to a record's score.
             </p>
         </div>
 
@@ -703,20 +766,18 @@ function displayDetectionResults(result, containerId) {
                             <tr>
                                 <th>Record ID</th>
                                 <th>Suspiciousness score</th>
-                                <th>Detection explanation</th>
+                                <th>Why it was flagged</th>
                                 <th>Review status</th>
                             </tr>
                         </thead>
 
-                        <tbody>
-                            ${recordRows}
-                        </tbody>
+                        <tbody>${recordRows}</tbody>
                     </table>
                 </div>
 
                 ${records.length > 50
                     ? `<p class="notice">
-                        Showing the first 50 of ${records.length} returned records.
+                        Showing the first 50 of ${records.length} records.
                     </p>`
                     : ""}
             ` : `
@@ -728,7 +789,6 @@ function displayDetectionResults(result, containerId) {
     `;
 }
 
-
 /* -------------------- SIMULATION -------------------- */
 
 function renderSimulate() {
@@ -737,27 +797,37 @@ function renderSimulate() {
     viewContent.innerHTML = `
         ${sectionHeading(
             "Controlled manipulation simulation",
-            "Select a simulation scenario. TrustTrace will invoke the detection endpoint with the selected attack simulation and return its analysis."
+            "Apply a controlled data manipulation scenario to a copy of the prepared dataset and inspect how the detector responds."
         )}
 
         <div class="panel glass">
-            <h3>Simulation settings</h3>
-            <p class="notice">Active dataset: ${escapeHTML(currentDatasetId)}</p>
+            <h3>Choose a simulation</h3>
+
+            <p class="notice">
+                Simulations do not overwrite your original uploaded CSV.
+                The default simulation affects approximately 10% of records.
+            </p>
 
             <div class="field">
                 <label for="attackType">Manipulation scenario</label>
                 <select id="attackType">
-                    <option value="label_flipping">Label flipping</option>
-                    <option value="feature_manipulation">Feature manipulation</option>
-                    <option value="data_injection">Data injection</option>
+                    <option value="feature_manipulation">
+                        Feature manipulation
+                    </option>
+                    <option value="data_injection">
+                        Data injection
+                    </option>
+                    <option value="label_flipping">
+                        Label flipping
+                    </option>
                 </select>
             </div>
 
-            <div class="field">
-                <label for="attackFraction">Affected data fraction</label>
-                <input type="number" id="attackFraction" min="0.01" max="0.5"
-                    step="0.01" value="0.08">
-            </div>
+            <p class="notice">
+                Label flipping is available only when a target column
+                is associated with the dataset. Feature manipulation
+                and data injection do not require a target column.
+            </p>
 
             <div class="actions">
                 <button class="btn btn-primary" id="runSimulationButton"
@@ -769,27 +839,26 @@ function renderSimulate() {
             <div id="simulationStatus"></div>
         </div>
 
-       <div id="simulationResults"></div>
-       <div id="simulationDetectionResults"></div>
+        <div id="simulationResults"></div>
+        <div id="simulationDetectionResults"></div>
     `;
 }
 
 async function runSimulation() {
     const button = document.getElementById("runSimulationButton");
+    const attackType = document.getElementById("attackType").value;
+
     setLoading(button, true, "Running simulation...");
 
-    const body = {
-        threshold: 0.6,
-        contamination: 0.08,
-        neighbors: 5,
-        weight_anomaly: 0.5,
-        weight_label: 0.35,
-        weight_missing: 0.15,
-        attack_simulation: document.getElementById("attackType").value,
-        attack_fraction: Number(document.getElementById("attackFraction").value)
-    };
+    setNotice(
+        "simulationStatus",
+        "Applying the selected scenario to a temporary copy and running detection..."
+    );
 
-    setNotice("simulationStatus", "Applying the selected simulation and running detection...");
+    const body = {
+        attack_simulation: attackType,
+        attack_fraction: 0.10
+    };
 
     try {
         const result = await apiRequest(
@@ -804,21 +873,35 @@ async function runSimulation() {
         document.getElementById("simulationStatus").innerHTML =
             showNotice("Simulation and detection completed.", "success");
 
-        const simulation = result.simulation || {};
         const container = document.getElementById("simulationResults");
 
         container.innerHTML = `
             <div class="panel glass">
                 <h3>Simulation report</h3>
+
                 <div class="grid-three">
-                    ${resultCard("Scenario", humanize(body.attack_simulation))}
-                    ${resultCard("Affected fraction", formatPercent(body.attack_fraction))}
-                    ${resultCard("Records flagged", formatNumber(result.review_required_count ?? result.records?.length ?? 0, 0))}
+                    ${resultCard(
+                        "Scenario",
+                        humanize(attackType)
+                    )}
+
+                    ${resultCard(
+                        "Affected data",
+                        "Approximately 10%",
+                        "Default simulation fraction"
+                    )}
+
+                    ${resultCard(
+                        "Records flagged",
+                        formatNumber(result.review_required_count ?? 0, 0),
+                        "Records requiring further inspection"
+                    )}
                 </div>
-                <p class="notice">This is a controlled simulation result, not evidence that the original uploaded file was maliciously altered.</p>
-                ${Object.keys(simulation).length
-                    ? `<h3 style="margin-top:20px">Simulation details</h3>${objectTable(simulation)}`
-                    : ""}
+
+                <p class="notice">
+                    This is a controlled simulation result. It is not evidence
+                    that the original uploaded file was maliciously altered.
+                </p>
             </div>
         `;
 
@@ -851,10 +934,18 @@ function parseCSV(text) {
         } else if (char === "," && !insideQuotes) {
             row.push(cell);
             cell = "";
-        } else if ((char === "\n" || char === "\r") && !insideQuotes) {
+        } else if (
+            (char === "\n" || char === "\r") &&
+            !insideQuotes
+        ) {
             if (char === "\r" && next === "\n") i++;
+
             row.push(cell);
-            if (row.some(value => value.trim() !== "")) rows.push(row);
+
+            if (row.some(value => value.trim() !== "")) {
+                rows.push(row);
+            }
+
             row = [];
             cell = "";
         } else {
@@ -863,27 +954,36 @@ function parseCSV(text) {
     }
 
     row.push(cell);
-    if (row.some(value => value.trim() !== "")) rows.push(row);
 
-    if (rows.length < 2) {
-        throw new Error("The CSV file must contain a header and at least one data row.");
+    if (row.some(value => value.trim() !== "")) {
+        rows.push(row);
     }
 
-    const headers = rows[0].map(value => value.trim().replace(/^\uFEFF/, ""));
+    if (rows.length < 2) {
+        throw new Error(
+            "The CSV file must contain a header and at least one data row."
+        );
+    }
+
+    const headers = rows[0].map(
+        value => value.trim().replace(/^\uFEFF/, "")
+    );
 
     return rows.slice(1).map(values => {
         const record = {};
+
         headers.forEach((header, index) => {
             const value = (values[index] ?? "").trim();
 
             if (value === "") {
                 record[header] = null;
-            } else if (!Number.isNaN(Number(value)) && value !== "") {
+            } else if (!Number.isNaN(Number(value))) {
                 record[header] = Number(value);
             } else {
                 record[header] = value;
             }
         });
+
         return record;
     });
 }
@@ -892,7 +992,11 @@ async function readCSVFile(inputId) {
     const input = document.getElementById(inputId);
     const file = input?.files?.[0];
 
-    if (!file) throw new Error(`Please select ${input?.dataset.label || "all required CSV files"}.`);
+    if (!file) {
+        throw new Error(
+            `Please select ${input?.dataset.label || "all required CSV files"}.`
+        );
+    }
 
     return parseCSV(await file.text());
 }
@@ -903,7 +1007,7 @@ function renderCompare() {
     viewContent.innerHTML = `
         ${sectionHeading(
             "Compare clean and manipulated training data",
-            "Upload three CSV files. The same test dataset is used to evaluate models trained on clean and manipulated data."
+            "Evaluate models trained on clean and manipulated data using the same untouched test dataset."
         )}
 
         <div class="panel glass">
@@ -911,30 +1015,45 @@ function renderCompare() {
 
             <div class="field">
                 <label for="cleanFile">1. Clean training dataset</label>
-                <input type="file" id="cleanFile" accept=".csv" data-label="the clean training CSV">
-                <p class="notice" id="cleanStatus">Select the original, clean training data.</p>
+                <input type="file" id="cleanFile" accept=".csv"
+                    data-label="the clean training CSV">
+                <p class="notice" id="cleanStatus">
+                    Select the original, clean training data.
+                </p>
             </div>
 
             <div class="field">
                 <label for="manipulatedFile">2. Manipulated training dataset</label>
-                <input type="file" id="manipulatedFile" accept=".csv" data-label="the manipulated training CSV">
-                <p class="notice" id="manipulatedStatus">Select the manipulated training data.</p>
+                <input type="file" id="manipulatedFile" accept=".csv"
+                    data-label="the manipulated training CSV">
+                <p class="notice" id="manipulatedStatus">
+                    Select the manipulated training data.
+                </p>
             </div>
 
             <div class="field">
                 <label for="testFile">3. Untouched test dataset</label>
-                <input type="file" id="testFile" accept=".csv" data-label="the test CSV">
-                <p class="notice" id="testStatus">Select the same untouched test dataset used for both evaluations.</p>
+                <input type="file" id="testFile" accept=".csv"
+                    data-label="the test CSV">
+                <p class="notice" id="testStatus">
+                    Select the same untouched test dataset used for both evaluations.
+                </p>
             </div>
 
             <div class="field">
                 <label for="compareTarget">Target column</label>
-                <input type="text" id="compareTarget" value="recovery_performance"
+                <input type="text" id="compareTarget"
+                    value="recovery_performance"
                     placeholder="Example: recovery_performance">
+                <p class="notice">
+                    This field is needed for supervised model training.
+                    It is separate from the target-free integrity scan.
+                </p>
             </div>
 
             <div class="actions">
-                <button class="btn btn-primary" id="compareButton" onclick="runComparison()">
+                <button class="btn btn-primary" id="compareButton"
+                    onclick="runComparison()">
                     Run model impact analysis
                 </button>
             </div>
@@ -950,15 +1069,22 @@ function renderCompare() {
                     <strong>Saved model impact reports</strong>
                     <p>Reports retrieved from the backend database.</p>
                 </div>
-                <button class="btn btn-secondary" onclick="loadReports()">Refresh reports</button>
+
+                <button class="btn btn-secondary" onclick="loadReports()">
+                    Refresh reports
+                </button>
             </div>
-            <div id="savedReports"><p class="empty">Click refresh to retrieve saved reports.</p></div>
+
+            <div id="savedReports">
+                <p class="empty">Click refresh to retrieve saved reports.</p>
+            </div>
         </div>
     `;
 
     ["cleanFile", "manipulatedFile", "testFile"].forEach(id => {
         document.getElementById(id).addEventListener("change", event => {
             const file = event.target.files[0];
+
             const statusId = {
                 cleanFile: "cleanStatus",
                 manipulatedFile: "manipulatedStatus",
@@ -993,7 +1119,10 @@ async function runComparison() {
             readCSVFile("testFile")
         ]);
 
-        setNotice("compareStatus", "Sending datasets to the model impact API...");
+        setNotice(
+            "compareStatus",
+            "Sending datasets to the model impact API..."
+        );
 
         const result = await apiRequest("/model-impact/compare", {
             method: "POST",
@@ -1008,15 +1137,23 @@ async function runComparison() {
 
         latestComparison = result;
 
-        const reportCount = Number(localStorage.getItem("trusttrace_report_count") || 0) + 1;
-        localStorage.setItem("trusttrace_report_count", String(reportCount));
+        const reportCount =
+            Number(localStorage.getItem("trusttrace_report_count") || 0) + 1;
+
+        localStorage.setItem(
+            "trusttrace_report_count",
+            String(reportCount)
+        );
+
         updateDashboardStats();
 
         document.getElementById("compareStatus").innerHTML =
-            showNotice("Model impact analysis completed and submitted to the backend.", "success");
+            showNotice(
+                "Model impact analysis completed and submitted to the backend.",
+                "success"
+            );
 
         renderComparisonResults(result);
-
         loadReports();
 
     } catch (error) {
@@ -1026,39 +1163,16 @@ async function runComparison() {
     }
 }
 
-function findMetric(object, patterns) {
-    if (!object || typeof object !== "object") return undefined;
-
-    for (const [key, value] of Object.entries(object)) {
-        const normalized = key.toLowerCase().replace(/[_\s-]/g, "");
-
-        if (patterns.some(pattern => normalized.includes(pattern))) {
-            if (typeof value === "number" || typeof value === "string") return value;
-        }
-
-        if (value && typeof value === "object") {
-            const found = findMetric(value, patterns);
-            if (found !== undefined) return found;
-        }
-    }
-
-    return undefined;
-}
-
 function metricDelta(clean, manipulated) {
     if (clean === undefined || manipulated === undefined) return "—";
 
-    let a = Number(clean);
-    let b = Number(manipulated);
+    const a = Number(clean);
+    const b = Number(manipulated);
 
     if (!Number.isFinite(a) || !Number.isFinite(b)) return "—";
 
-    if (a <= 1 && b <= 1) {
-        a *= 100;
-        b *= 100;
-    }
+    const difference = (a - b) * 100;
 
-    const difference = a - b;
     return `${difference >= 0 ? "+" : ""}${difference.toFixed(2)} percentage points`;
 }
 
@@ -1066,136 +1180,104 @@ function renderComparisonResults(result) {
     const container = document.getElementById("comparisonResults");
     if (!container) return;
 
-    const cleanAccuracy = findMetric(result, ["cleanaccuracy", "accuracyclean"]);
-    const manipulatedAccuracy = findMetric(result, ["manipulatedaccuracy", "accuracy_manipulated", "attackaccuracy"]);
-    const cleanF1 = findMetric(result, ["cleanf1", "f1clean"]);
-    const manipulatedF1 = findMetric(result, ["manipulatedf1", "f1manipulated", "attackf1"]);
+    const models = result.models || {};
 
-    const cleanAccuracyLabel = cleanAccuracy !== undefined ? formatPercent(cleanAccuracy) : "See report";
-    const manipulatedAccuracyLabel = manipulatedAccuracy !== undefined ? formatPercent(manipulatedAccuracy) : "See report";
-    const cleanF1Label = cleanF1 !== undefined ? formatPercent(cleanF1) : "See report";
-    const manipulatedF1Label = manipulatedF1 !== undefined ? formatPercent(manipulatedF1) : "See report";
+    const modelEntries = Object.entries(models);
 
-    const accuracyDrop = metricDelta(cleanAccuracy, manipulatedAccuracy);
-    const f1Drop = metricDelta(cleanF1, manipulatedF1);
-
-    const summary = `
-        <div class="panel glass">
-            <h3>Model performance comparison</h3>
-
-            <div class="grid-two">
-                <article class="result-card">
-                    <h3>Clean training data</h3>
-                    <p>Accuracy: <strong>${escapeHTML(cleanAccuracyLabel)}</strong></p>
-                    <p>F1 score: <strong>${escapeHTML(cleanF1Label)}</strong></p>
-                </article>
-
-                <article class="result-card">
-                    <h3>Manipulated training data</h3>
-                    <p>Accuracy: <strong>${escapeHTML(manipulatedAccuracyLabel)}</strong></p>
-                    <p>F1 score: <strong>${escapeHTML(manipulatedF1Label)}</strong></p>
-                </article>
-            </div>
-
-            <div class="grid-two" style="margin-top:15px">
-                ${resultCard("Accuracy change", accuracyDrop, "Clean model minus manipulated model")}
-                ${resultCard("F1 score change", f1Drop, "Clean model minus manipulated model")}
-            </div>
-
-            <p class="notice success" style="margin-top:15px">
-                Both model evaluations use the supplied test dataset. A performance reduction indicates that the manipulated training data affected model quality in this experiment.
-            </p>
-        </div>
-    `;
-
-    const models = extractModelResults(result);
-
-    container.innerHTML = summary + `
-        <div class="panel glass">
-            <h3>Detailed model results</h3>
-            ${models.length ? renderModelTable(models) : `
+    if (!modelEntries.length) {
+        container.innerHTML = `
+            <div class="panel glass">
+                <h3>Model impact results</h3>
                 <p class="empty">
-                    The backend completed the experiment, but its response did not match the expected metric fields.
-                    The summary above displays any recognized metrics.
+                    The backend returned no model comparison details.
                 </p>
-            `}
-        </div>
-
-        <div class="panel glass">
-            <h3>Experiment information</h3>
-            ${renderExperimentInfo(result)}
-        </div>
-    `;
-}
-
-function extractModelResults(result) {
-    const output = [];
-
-    function walk(value, path = []) {
-        if (!value || typeof value !== "object") return;
-
-        if (!Array.isArray(value)) {
-            const keys = Object.keys(value);
-            const hasMetrics = keys.some(key =>
-                /accuracy|f1|precision|recall/i.test(key)
-            );
-
-            if (hasMetrics) {
-                output.push({ name: path.join(" / ") || "Model result", ...value });
-            }
-
-            for (const [key, child] of Object.entries(value)) {
-                if (child && typeof child === "object") {
-                    walk(child, [...path, humanize(key)]);
-                }
-            }
-        }
+                ${objectTable(result)}
+            </div>
+        `;
+        return;
     }
 
-    walk(result);
-    return output;
-}
+    const modelCards = modelEntries.map(([modelName, model]) => {
+        const clean = model.clean_model || {};
+        const manipulated = model.manipulated_model || {};
+        const impact = model.impact || {};
 
-function renderModelTable(models) {
-    return `
-        <div class="table-wrap">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Model / evaluation</th>
-                        <th>Accuracy</th>
-                        <th>F1 score</th>
-                        <th>Precision</th>
-                        <th>Recall</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${models.map(model => `
-                        <tr>
-                            <td>${escapeHTML(model.name)}</td>
-                            <td>${escapeHTML(formatPercent(model.accuracy ?? model.accuracy_score))}</td>
-                            <td>${escapeHTML(formatPercent(model.f1 ?? model.f1_score))}</td>
-                            <td>${escapeHTML(formatPercent(model.precision))}</td>
-                            <td>${escapeHTML(formatPercent(model.recall))}</td>
-                        </tr>
-                    `).join("")}
-                </tbody>
-            </table>
+        return `
+            <div class="panel glass">
+                <h3>${escapeHTML(humanize(modelName))}</h3>
+
+                <div class="grid-two">
+                    <article class="result-card">
+                        <h3>Clean training data</h3>
+                        <p>Accuracy: <strong>${escapeHTML(formatPercent(clean.accuracy))}</strong></p>
+                        <p>F1 score: <strong>${escapeHTML(formatPercent(clean.f1_score))}</strong></p>
+                        <p>Precision: <strong>${escapeHTML(formatPercent(clean.precision))}</strong></p>
+                        <p>Recall: <strong>${escapeHTML(formatPercent(clean.recall))}</strong></p>
+                    </article>
+
+                    <article class="result-card">
+                        <h3>Manipulated training data</h3>
+                        <p>Accuracy: <strong>${escapeHTML(formatPercent(manipulated.accuracy))}</strong></p>
+                        <p>F1 score: <strong>${escapeHTML(formatPercent(manipulated.f1_score))}</strong></p>
+                        <p>Precision: <strong>${escapeHTML(formatPercent(manipulated.precision))}</strong></p>
+                        <p>Recall: <strong>${escapeHTML(formatPercent(manipulated.recall))}</strong></p>
+                    </article>
+                </div>
+
+                <h3 style="margin-top:18px">Performance impact</h3>
+
+                <div class="grid-two">
+                    ${resultCard(
+                        "Accuracy change",
+                        impact.accuracy !== undefined
+                            ? `${impact.accuracy >= 0 ? "+" : ""}${(impact.accuracy * 100).toFixed(2)} pp`
+                            : metricDelta(clean.accuracy, manipulated.accuracy),
+                        "Clean model minus manipulated model"
+                    )}
+
+                    ${resultCard(
+                        "F1 score change",
+                        impact.f1_score !== undefined
+                            ? `${impact.f1_score >= 0 ? "+" : ""}${(impact.f1_score * 100).toFixed(2)} pp`
+                            : metricDelta(clean.f1_score, manipulated.f1_score),
+                        "Clean model minus manipulated model"
+                    )}
+                </div>
+            </div>
+        `;
+    }).join("");
+
+    container.innerHTML = `
+        <div class="panel glass">
+            <h3>Experiment overview</h3>
+
+            <div class="grid-three">
+                ${resultCard(
+                    "Target column",
+                    result.target_column || "—"
+                )}
+
+                ${resultCard(
+                    "Test samples",
+                    formatNumber(result.test_samples ?? "—", 0)
+                )}
+
+                ${resultCard(
+                    "Evaluation method",
+                    result.evaluation_method
+                        ? humanize(result.evaluation_method)
+                        : "Same test dataset"
+                )}
+            </div>
+
+            <p class="notice">
+                Both models are evaluated using the same untouched test dataset.
+                A negative impact value means performance decreased after
+                training with manipulated data.
+            </p>
         </div>
-    `;
-}
 
-function renderExperimentInfo(result) {
-    const sampleCount = findMetric(result, ["testsamples", "testrows", "testcount"]);
-    const cleanCount = findMetric(result, ["cleantrainingrows", "cleantrainrows"]);
-    const manipulatedCount = findMetric(result, ["manipulatedtrainingrows", "manipulatedtrainrows"]);
-
-    return `
-        <div class="grid-three">
-            ${resultCard("Test samples", sampleCount !== undefined ? formatNumber(sampleCount, 0) : "—")}
-            ${resultCard("Clean training rows", cleanCount !== undefined ? formatNumber(cleanCount, 0) : "—")}
-            ${resultCard("Manipulated training rows", manipulatedCount !== undefined ? formatNumber(manipulatedCount, 0) : "—")}
-        </div>
+        ${modelCards}
     `;
 }
 
@@ -1203,16 +1285,19 @@ async function loadReports() {
     const container = document.getElementById("savedReports");
     if (!container) return;
 
-    container.innerHTML = `<p class="empty">Loading reports from backend...</p>`;
+    container.innerHTML =
+        `<p class="empty">Loading reports from backend...</p>`;
 
     try {
         const result = await apiRequest("/model-impact/reports");
+
         const reports = Array.isArray(result)
             ? result
             : result.reports || result.items || [];
 
         if (!reports.length) {
-            container.innerHTML = `<p class="empty">No saved model impact reports were returned by the backend.</p>`;
+            container.innerHTML =
+                `<p class="empty">No saved model impact reports were returned by the backend.</p>`;
             return;
         }
 
@@ -1220,9 +1305,18 @@ async function loadReports() {
             <div class="report-row">
                 <div>
                     <strong>Model impact report ${index + 1}</strong>
-                    <p>${escapeHTML(formatDate(report.created_at || report.timestamp || report.generated_at))}</p>
-                    <p>${escapeHTML(report.dataset_id || report.target_column || "Saved experiment")}</p>
+                    <p>${escapeHTML(formatDate(
+                        report.created_at ||
+                        report.timestamp ||
+                        report.generated_at
+                    ))}</p>
+                    <p>${escapeHTML(
+                        report.dataset_id ||
+                        report.target_column ||
+                        "Saved experiment"
+                    )}</p>
                 </div>
+
                 <span class="tag">Saved</span>
             </div>
         `).join("");
@@ -1240,18 +1334,23 @@ function renderProvenance() {
     viewContent.innerHTML = `
         ${sectionHeading(
             "Dataset history and integrity",
-            "Retrieve provenance events, dataset versions, cryptographic fingerprints, and the recorded lineage graph from the backend."
+            "Inspect dataset fingerprints, version history, recorded provenance events, and the lineage graph."
         )}
 
         <div class="panel glass">
             <h3>Selected dataset</h3>
-            <p class="notice">Dataset ID: ${escapeHTML(currentDatasetId)}</p>
+
+            <p class="notice">
+                Dataset ID: ${escapeHTML(currentDatasetId)}
+            </p>
+
             <div class="actions">
                 <button class="btn btn-primary" id="loadProvenanceButton"
                     onclick="loadProvenance()">
                     Load provenance information
                 </button>
             </div>
+
             <div id="provenanceStatus"></div>
         </div>
 
@@ -1261,21 +1360,33 @@ function renderProvenance() {
 
 async function loadProvenance() {
     const button = document.getElementById("loadProvenanceButton");
+
     setLoading(button, true, "Retrieving history...");
 
     const id = encodeURIComponent(currentDatasetId);
 
     try {
-        const [provenanceResult, versionsResult, graphResult] = await Promise.all([
+        const [
+            provenanceResult,
+            versionsResult,
+            graphResult
+        ] = await Promise.all([
             apiRequest(`/api/datasets/${id}/provenance`),
             apiRequest(`/api/datasets/${id}/versions`),
             apiRequest(`/api/datasets/${id}/graph`)
         ]);
 
         document.getElementById("provenanceStatus").innerHTML =
-            showNotice("Provenance information retrieved from the backend.", "success");
+            showNotice(
+                "Provenance information retrieved from the backend.",
+                "success"
+            );
 
-        displayProvenance(provenanceResult, versionsResult, graphResult);
+        displayProvenance(
+            provenanceResult,
+            versionsResult,
+            graphResult
+        );
 
     } catch (error) {
         setNotice("provenanceStatus", error.message, "error");
@@ -1284,7 +1395,11 @@ async function loadProvenance() {
     }
 }
 
-function displayProvenance(provenanceResult, versionsResult, graphResult) {
+function displayProvenance(
+    provenanceResult,
+    versionsResult,
+    graphResult
+) {
     const container = document.getElementById("provenanceResults");
 
     const events = provenanceResult.provenance ||
@@ -1301,18 +1416,26 @@ function displayProvenance(provenanceResult, versionsResult, graphResult) {
 
     const eventRows = events.map(event => `
         <tr>
-            <td>${escapeHTML(humanize(event.event_type || event.type || "Event"))}</td>
+            <td>${escapeHTML(humanize(
+                event.event_type || event.type || "Event"
+            ))}</td>
             <td>${escapeHTML(event.description || "—")}</td>
-            <td>${escapeHTML(formatDate(event.timestamp || event.created_at))}</td>
+            <td>${escapeHTML(formatDate(
+                event.timestamp || event.created_at
+            ))}</td>
             <td>${escapeHTML(event.version_id ?? "—")}</td>
         </tr>
     `).join("");
 
     const versionRows = versions.map(version => `
         <tr>
-            <td>${escapeHTML(version.version_number ?? version.version_id ?? "—")}</td>
+            <td>${escapeHTML(
+                version.version_number ?? version.version_id ?? "—"
+            )}</td>
             <td>${escapeHTML(version.hash_algorithm || "SHA-256")}</td>
-            <td style="word-break:break-all">${escapeHTML(version.file_hash || version.hash || "—")}</td>
+            <td style="word-break:break-all">
+                ${escapeHTML(version.file_hash || version.hash || "—")}
+            </td>
             <td>${escapeHTML(formatDate(version.created_at))}</td>
         </tr>
     `).join("");
@@ -1320,6 +1443,7 @@ function displayProvenance(provenanceResult, versionsResult, graphResult) {
     container.innerHTML = `
         <div class="panel glass">
             <h3>Provenance overview</h3>
+
             <div class="grid-three">
                 ${resultCard("Recorded events", formatNumber(events.length, 0))}
                 ${resultCard("Dataset versions", formatNumber(versions.length, 0))}
@@ -1329,56 +1453,87 @@ function displayProvenance(provenanceResult, versionsResult, graphResult) {
 
         <div class="panel glass">
             <h3>Recorded provenance events</h3>
+
             ${events.length ? `
                 <div class="table-wrap">
                     <table class="data-table">
                         <thead>
-                            <tr><th>Event</th><th>Description</th><th>Timestamp</th><th>Version ID</th></tr>
+                            <tr>
+                                <th>Event</th>
+                                <th>Description</th>
+                                <th>Timestamp</th>
+                                <th>Version ID</th>
+                            </tr>
                         </thead>
                         <tbody>${eventRows}</tbody>
                     </table>
                 </div>
-            ` : `<p class="empty">No provenance events were returned.</p>`}
+            ` : `
+                <p class="empty">No provenance events were returned.</p>
+            `}
         </div>
 
         <div class="panel glass">
             <h3>Version history and fingerprints</h3>
+
             ${versions.length ? `
                 <div class="table-wrap">
                     <table class="data-table">
                         <thead>
-                            <tr><th>Version</th><th>Algorithm</th><th>File fingerprint</th><th>Created</th></tr>
+                            <tr>
+                                <th>Version</th>
+                                <th>Algorithm</th>
+                                <th>File fingerprint</th>
+                                <th>Created</th>
+                            </tr>
                         </thead>
                         <tbody>${versionRows}</tbody>
                     </table>
                 </div>
-            ` : `<p class="empty">No dataset versions were returned.</p>`}
+            ` : `
+                <p class="empty">No dataset versions were returned.</p>
+            `}
         </div>
 
         <div class="panel glass">
             <h3>Provenance graph</h3>
+
             <p class="notice">
-                The graph currently contains ${nodes.length} event node(s) and ${edges.length} connection(s).
+                The graph currently contains ${nodes.length} event node(s)
+                and ${edges.length} connection(s).
             </p>
+
             ${nodes.length ? `
                 <div class="table-wrap">
                     <table class="data-table">
-                        <thead><tr><th>Event ID</th><th>Event type</th><th>Timestamp</th></tr></thead>
+                        <thead>
+                            <tr>
+                                <th>Event ID</th>
+                                <th>Event type</th>
+                                <th>Timestamp</th>
+                            </tr>
+                        </thead>
                         <tbody>
                             ${nodes.map(node => `
                                 <tr>
                                     <td>${escapeHTML(node.id)}</td>
-                                    <td>${escapeHTML(humanize(node.event_type || node.type))}</td>
+                                    <td>${escapeHTML(humanize(
+                                        node.event_type || node.type
+                                    ))}</td>
                                     <td>${escapeHTML(formatDate(node.timestamp))}</td>
                                 </tr>
                             `).join("")}
                         </tbody>
                     </table>
                 </div>
-            ` : `<p class="empty">No graph nodes were returned.</p>`}
+            ` : `
+                <p class="empty">No graph nodes were returned.</p>
+            `}
+
             ${edges.length
                 ? `<p class="notice success">Recorded lineage connections: ${edges.length}</p>`
-                : `<p class="notice">No lineage connections have been recorded yet. The graph currently shows only the events available in the backend.</p>`}
+                : `<p class="notice">No lineage connections have been recorded yet. The graph currently shows only the events available in the backend.</p>`
+            }
         </div>
     `;
 }
