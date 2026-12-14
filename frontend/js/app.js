@@ -807,6 +807,7 @@ function displayDetectionResults(result, containerId) {
     `;
 }
 
+
 /* -------------------- SIMULATION -------------------- */
 
 function getSimulationDescription(attackType) {
@@ -821,8 +822,53 @@ function getSimulationDescription(attackType) {
             "Label flipping changes the category or outcome assigned to existing records. For example, a record labelled Low could be changed to High. This simulates incorrect labels being introduced into machine-learning training data."
     };
 
-    return descriptions[attackType] || "Select a simulation scenario to see its explanation.";
+    return descriptions[attackType] ||
+        "Select a simulation scenario to see its explanation.";
 }
+
+
+async function loadSimulationTargetColumns() {
+    const select = document.getElementById("simulationTargetColumn");
+
+    if (!select) return;
+
+    select.innerHTML = `<option value="">Loading dataset columns...</option>`;
+
+    try {
+        const profile = await apiRequest(
+            `/api/datasets/${encodeURIComponent(currentDatasetId)}/profile`
+        );
+
+        const columns = profile.column_names ||
+            Object.keys(profile.column_types || {});
+
+        if (!columns.length) {
+            select.innerHTML =
+                `<option value="">No columns available</option>`;
+            return;
+        }
+
+        select.innerHTML = `
+            <option value="">Choose the target column</option>
+            ${columns.map(column => `
+                <option value="${escapeHTML(column)}">
+                    ${escapeHTML(column)}
+                </option>
+            `).join("")}
+        `;
+
+    } catch (error) {
+        select.innerHTML =
+            `<option value="">Could not load dataset columns</option>`;
+
+        setNotice(
+            "simulationStatus",
+            `Could not retrieve dataset columns: ${error.message}`,
+            "error"
+        );
+    }
+}
+
 
 function renderSimulate() {
     if (!requireDataset()) return;
@@ -843,13 +889,16 @@ function renderSimulate() {
 
             <div class="field">
                 <label for="attackType">Manipulation scenario</label>
+
                 <select id="attackType">
                     <option value="feature_manipulation">
                         Feature manipulation
                     </option>
+
                     <option value="data_injection">
                         Data injection
                     </option>
+
                     <option value="label_flipping">
                         Label flipping
                     </option>
@@ -863,10 +912,26 @@ function renderSimulate() {
                 )}</p>
             </div>
 
+            <div class="field" id="simulationTargetField"
+                style="display:none">
+
+                <label for="simulationTargetColumn">
+                    Select the target column
+                </label>
+
+                <select id="simulationTargetColumn">
+                    <option value="">Choose the target column</option>
+                </select>
+
+                <p class="notice">
+                    Choose the column containing the actual category or
+                    outcome labels, such as Class, Category, or Outcome.
+                </p>
+            </div>
+
             <p class="notice">
-                Label flipping is available only when a target column
-                is associated with the dataset. Feature manipulation
-                and data injection do not require a target column.
+                Feature manipulation and data injection do not require
+                a target column. Label flipping does.
             </p>
 
             <div class="actions">
@@ -884,10 +949,10 @@ function renderSimulate() {
     `;
 
     const attackSelect = document.getElementById("attackType");
+    const targetField = document.getElementById("simulationTargetField");
 
-    attackSelect.addEventListener("change", () => {
+    attackSelect.addEventListener("change", async () => {
         const selectedType = attackSelect.value;
-        const description = getSimulationDescription(selectedType);
 
         const titles = {
             feature_manipulation: "What does feature manipulation mean?",
@@ -897,15 +962,45 @@ function renderSimulate() {
 
         document.getElementById("simulationExplanation").innerHTML = `
             <h3>${escapeHTML(titles[selectedType])}</h3>
-            <p>${escapeHTML(description)}</p>
+            <p>${escapeHTML(getSimulationDescription(selectedType))}</p>
         `;
+
+        if (selectedType === "label_flipping") {
+            targetField.style.display = "block";
+            await loadSimulationTargetColumns();
+        } else {
+            targetField.style.display = "none";
+        }
     });
 }
+
 
 async function runSimulation() {
     const button = document.getElementById("runSimulationButton");
     const attackType = document.getElementById("attackType").value;
     const description = getSimulationDescription(attackType);
+
+    const body = {
+        attack_simulation: attackType,
+        attack_fraction: 0.10
+    };
+
+    // Label flipping requires a user-selected target column.
+    if (attackType === "label_flipping") {
+        const targetColumn =
+            document.getElementById("simulationTargetColumn").value;
+
+        if (!targetColumn) {
+            setNotice(
+                "simulationStatus",
+                "Please select the target column before running label flipping.",
+                "error"
+            );
+            return;
+        }
+
+        body.target_column = targetColumn;
+    }
 
     setLoading(button, true, "Running simulation...");
 
@@ -913,11 +1008,6 @@ async function runSimulation() {
         "simulationStatus",
         "Applying the selected scenario to a temporary copy and running detection..."
     );
-
-    const body = {
-        attack_simulation: attackType,
-        attack_fraction: 0.10
-    };
 
     try {
         const result = await apiRequest(
@@ -929,10 +1019,18 @@ async function runSimulation() {
             }
         );
 
-        document.getElementById("simulationStatus").innerHTML =
-            showNotice("Simulation and detection completed.", "success");
+        // Update the dashboard with the latest detection result.
+        latestScan = result;
+        updateDashboardStats();
 
-        const container = document.getElementById("simulationResults");
+        document.getElementById("simulationStatus").innerHTML =
+            showNotice(
+                "Simulation and detection completed successfully.",
+                "success"
+            );
+
+        const container =
+            document.getElementById("simulationResults");
 
         container.innerHTML = `
             <div class="panel glass">
@@ -952,10 +1050,19 @@ async function runSimulation() {
 
                     ${resultCard(
                         "Records flagged",
-                        formatNumber(result.review_required_count ?? 0, 0),
+                        formatNumber(
+                            result.review_required_count ?? 0,
+                            0
+                        ),
                         "Records requiring further inspection"
                     )}
                 </div>
+
+                ${attackType === "label_flipping" ? `
+                    <p class="notice">
+                        Target column: ${escapeHTML(result.target_column)}
+                    </p>
+                ` : ""}
 
                 <div class="panel glass">
                     <h3>What happened in this simulation?</h3>
@@ -963,16 +1070,21 @@ async function runSimulation() {
                 </div>
 
                 <p class="notice">
-                    This is a controlled simulation result. It is not evidence
-                    that the original uploaded file was maliciously altered.
+                    This is a controlled simulation result. It is not
+                    evidence that the original uploaded file was
+                    maliciously altered.
                 </p>
             </div>
         `;
 
-        displayDetectionResults(result, "simulationDetectionResults");
+        displayDetectionResults(
+            result,
+            "simulationDetectionResults"
+        );
 
     } catch (error) {
         setNotice("simulationStatus", error.message, "error");
+
     } finally {
         setLoading(button, false);
     }
