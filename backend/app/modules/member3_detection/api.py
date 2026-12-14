@@ -10,8 +10,6 @@ from backend.app.modules.member3_detection.detector import (
     detect_records,
 )
 from backend.app.modules.member3_detection.simulations import simulate_attack
-from backend.app.main import app
-
 
 @pytest.fixture
 def sample_frame():
