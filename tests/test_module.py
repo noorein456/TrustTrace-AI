@@ -1,6 +1,5 @@
 
 import json
-from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -10,7 +9,9 @@ from backend.app.modules.member3_detection.detector import (
     DetectionConfig,
     detect_records,
 )
-from backend.app.modules.member3_detection.simulations import simulate_attack
+from backend.app.modules.member3_detection.simulations import (
+    simulate_attack,
+)
 from backend.app.main import app
 
 
@@ -24,12 +25,16 @@ def sample_frame():
     })
 
 
-def test_detection_returns_expected_structure_and_preserves_input(sample_frame):
+def test_detection_returns_expected_structure_and_preserves_input(
+    sample_frame,
+):
     original = sample_frame.copy(deep=True)
+
     results = detect_records(sample_frame)
 
     assert len(results) == len(sample_frame)
     assert sample_frame.equals(original)
+
     assert {
         "record_id",
         "indicators",
@@ -42,28 +47,44 @@ def test_detection_returns_expected_structure_and_preserves_input(sample_frame):
         0 <= record["suspiciousness_score"] <= 1
         for record in results
     )
+
     assert {
         record["review_status"] for record in results
     } <= {"review_required", "not_flagged"}
 
 
-def test_attack_simulations_return_copies_and_injection_adds_records(sample_frame):
+def test_attack_simulations_return_copies_and_injection_adds_records(
+    sample_frame,
+):
     original = sample_frame.copy(deep=True)
 
     flipped = simulate_attack(
-        sample_frame, "label_flipping", fraction=0.2
+        sample_frame,
+        "label_flipping",
+        fraction=0.2,
+        label_column="label",
     )
+
     changed = simulate_attack(
-        sample_frame, "feature_manipulation", fraction=0.2
+        sample_frame,
+        "feature_manipulation",
+        fraction=0.2,
+        label_column="label",
     )
+
     injected = simulate_attack(
-        sample_frame, "data_injection", fraction=0.2
+        sample_frame,
+        "data_injection",
+        fraction=0.2,
+        label_column="label",
     )
 
     assert sample_frame.equals(original)
+
     assert flipped is not sample_frame
     assert changed is not sample_frame
     assert injected is not sample_frame
+
     assert len(injected) > len(sample_frame)
     assert not changed.equals(sample_frame)
 
@@ -87,40 +108,46 @@ def test_unknown_dataset_returns_404():
     assert response.status_code == 404
 
 
-def test_detection_api_with_prepared_dataset(tmp_path, monkeypatch, sample_frame):
+def test_detection_api_with_prepared_dataset(
+    tmp_path,
+    monkeypatch,
+    sample_frame,
+):
     import backend.app.modules.member3_detection.api as detection_api
 
     dataset_id = "pytest_dataset"
-    processed_path = tmp_path / "processed.csv"
-    metadata_path = tmp_path / "metadata.json"
 
-    sample_frame.to_csv(processed_path, index=False)
+    original_dir = tmp_path / "original"
+    processed_dir = tmp_path / "processed"
 
-    metadata_path.write_text(json.dumps({
+    original_dir.mkdir()
+    processed_dir.mkdir()
+
+    metadata = {
         "target_column": "label",
-    }))
+    }
+
+    (original_dir / f"{dataset_id}.meta.json").write_text(
+        json.dumps(metadata),
+        encoding="utf-8",
+    )
+
+    sample_frame.to_csv(
+        processed_dir / f"{dataset_id}_processed.csv",
+        index=False,
+    )
 
     monkeypatch.setattr(
         detection_api,
-        "UPLOAD_ROOT",
-        tmp_path,
-        raising=False,
+        "ORIGINAL_DIR",
+        original_dir,
     )
 
     monkeypatch.setattr(
         detection_api,
         "PROCESSED_DIR",
-        tmp_path,
-        raising=False,
+        processed_dir,
     )
-
-    # Patch the path variables used by the endpoint if they exist.
-    for name in ("processed_path", "meta_path"):
-        if hasattr(detection_api, name):
-            monkeypatch.setattr(
-                detection_api, name,
-                processed_path if name == "processed_path" else metadata_path,
-            )
 
     client = TestClient(app)
 
@@ -130,4 +157,61 @@ def test_detection_api_with_prepared_dataset(tmp_path, monkeypatch, sample_frame
     )
 
     assert response.status_code == 200
+    assert response.json()["dataset_id"] == dataset_id
     assert response.json()["record_count"] == 30
+    assert len(response.json()["records"]) == 30
+
+
+def test_api_simulation_does_not_modify_original_csv(
+    tmp_path,
+    monkeypatch,
+    sample_frame,
+):
+    import backend.app.modules.member3_detection.api as detection_api
+
+    dataset_id = "pytest_simulation"
+
+    original_dir = tmp_path / "original"
+    processed_dir = tmp_path / "processed"
+
+    original_dir.mkdir()
+    processed_dir.mkdir()
+
+    (original_dir / f"{dataset_id}.meta.json").write_text(
+        json.dumps({"target_column": "label"}),
+        encoding="utf-8",
+    )
+
+    csv_path = processed_dir / f"{dataset_id}_processed.csv"
+
+    sample_frame.to_csv(csv_path, index=False)
+    original = pd.read_csv(csv_path)
+
+    monkeypatch.setattr(
+        detection_api,
+        "ORIGINAL_DIR",
+        original_dir,
+    )
+
+    monkeypatch.setattr(
+        detection_api,
+        "PROCESSED_DIR",
+        processed_dir,
+    )
+
+    client = TestClient(app)
+
+    response = client.post(
+        f"/api/datasets/{dataset_id}/detect",
+        json={
+            "attack_simulation": "data_injection",
+            "attack_fraction": 0.1,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["record_count"] > 30
+
+    after = pd.read_csv(csv_path)
+
+    pd.testing.assert_frame_equal(original, after)
