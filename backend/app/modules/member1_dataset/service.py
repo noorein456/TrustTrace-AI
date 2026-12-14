@@ -3,6 +3,15 @@ import uuid
 from pathlib import Path
 
 import pandas as pd
+import hashlib
+
+from sqlalchemy.orm import Session
+
+from backend.app.database.models import (
+    Dataset,
+    DatasetVersion,
+    ProvenanceEvent,
+)
 
 # project root = 4 levels above this file
 ROOT = Path(__file__).resolve().parents[4]
@@ -29,7 +38,12 @@ def _load(dataset_id):
     return meta, pd.read_csv(csv_path)
 
 
-def save_upload(filename, content: bytes, target_column: str):
+def save_upload(
+    filename,
+    content: bytes,
+    target_column: str,
+    db: Session
+):
     if not filename or not filename.lower().endswith(".csv"):
         raise DatasetError("Only .csv files are supported")
     if not content.strip():
@@ -58,6 +72,45 @@ def save_upload(filename, content: bytes, target_column: str):
             "rows": len(df), "columns": len(df.columns),
             "original_path": str(csv_path)}
     meta_path.write_text(json.dumps(meta))
+
+    try:
+        file_hash = hashlib.sha256(content).hexdigest()
+
+        dataset = Dataset(
+            dataset_id=dataset_id,
+            filename=filename
+        )
+        db.add(dataset)
+        db.flush()
+
+        version = DatasetVersion(
+            dataset_id=dataset_id,
+            version_number=1,
+            file_hash=file_hash,
+            hash_algorithm="SHA-256"
+        )
+        db.add(version)
+        db.flush()
+
+        event = ProvenanceEvent(
+            dataset_id=dataset_id,
+            version_id=version.id,
+            event_type="UPLOAD",
+            description="Original CSV uploaded and SHA-256 fingerprint generated"
+        )
+        db.add(event)
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        csv_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        raise
+
+    meta["sha256"] = file_hash
+    meta["version_number"] = 1
+
     return meta
 
 
