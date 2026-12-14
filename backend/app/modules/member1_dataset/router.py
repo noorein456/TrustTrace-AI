@@ -1,8 +1,14 @@
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from sqlalchemy.orm import Session
+
+from backend.app.database.connection import get_db
 from . import service
 
-router = APIRouter(prefix="/api/datasets", tags=["Member 1 - Dataset"])
+router = APIRouter(
+    prefix="/api/datasets",
+    tags=["Member 1 - Dataset"]
+)
 
 
 def _run(fn, *args):
@@ -13,10 +19,19 @@ def _run(fn, *args):
 
 
 @router.post("/upload")
-async def upload_dataset(file: UploadFile = File(...),
-                         target_column: str = Form(...)):
+async def upload_dataset(
+    file: UploadFile = File(...),
+    target_column: str = Form(...),
+    db: Session = Depends(get_db)
+):
     content = await file.read()
-    return _run(service.save_upload, file.filename, content, target_column)
+    return _run(
+        service.save_upload,
+        file.filename,
+        content,
+        target_column,
+        db
+    )
 
 
 @router.get("/{dataset_id}/profile")
