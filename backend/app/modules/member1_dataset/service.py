@@ -171,6 +171,7 @@ def preprocess(dataset_id):
     if target_column and target_column in df.columns:
         df = df.dropna(subset=[target_column])
 
+
     df = df.drop_duplicates(
         subset=[c for c in df.columns if c != "record_id"]
     )
@@ -179,12 +180,15 @@ def preprocess(dataset_id):
         c for c in df.columns
         if c not in ("record_id", target_column)
     ]
-     for column in feature_columns:
-          missing_column = f"missing__{column}"
 
-          if missing_column not in df.columns:
-               df[missing_column] = df[column].isna().astype(int) 
+    # Preserve missing-value information before filling values.
+    for column in feature_columns:
+        missing_column = f"missing__{column}"
 
+        if missing_column not in df.columns:
+            df[missing_column] = df[column].isna().astype(int)
+
+    # Fill missing values in the original feature columns.
     for column in feature_columns:
         if pd.api.types.is_numeric_dtype(df[column]):
             median = df[column].median()
@@ -220,6 +224,7 @@ def preprocess(dataset_id):
     notes = [
         "The original uploaded CSV was preserved.",
         "Duplicate records were removed.",
+        "Missing-value indicators were preserved for integrity analysis.",
         "Numeric missing values were filled using the column median.",
         "Categorical missing values were filled using the most frequent value.",
         "Categorical feature columns were converted into numeric indicators.",
@@ -235,6 +240,7 @@ def preprocess(dataset_id):
             1,
             "No target column was required for integrity scanning."
         )
+
 
     return {
         "dataset_id": dataset_id,
