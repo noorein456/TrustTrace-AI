@@ -1,10 +1,11 @@
+
 import json
 import uuid
+import hashlib
 from pathlib import Path
+from io import BytesIO
 
 import pandas as pd
-import hashlib
-
 from sqlalchemy.orm import Session
 
 from backend.app.database.models import (
@@ -13,7 +14,6 @@ from backend.app.database.models import (
     ProvenanceEvent,
 )
 
-# project root = 4 levels above this file
 ROOT = Path(__file__).resolve().parents[4]
 ORIGINAL_DIR = ROOT / "storage" / "uploads" / "original"
 PROCESSED_DIR = ROOT / "storage" / "uploads" / "processed"
@@ -26,52 +26,61 @@ class DatasetError(Exception):
 
 
 def _paths(dataset_id):
-    return (ORIGINAL_DIR / f"{dataset_id}.csv",
-            ORIGINAL_DIR / f"{dataset_id}.meta.json")
+    return (
+        ORIGINAL_DIR / f"{dataset_id}.csv",
+        ORIGINAL_DIR / f"{dataset_id}.meta.json"
+    )
 
 
 def _load(dataset_id):
     csv_path, meta_path = _paths(dataset_id)
+
     if not csv_path.exists() or not meta_path.exists():
         raise DatasetError("Dataset not found", 404)
-    meta = json.loads(meta_path.read_text())
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
     return meta, pd.read_csv(csv_path)
 
 
-def save_upload(
-    filename,
-    content: bytes,
-    target_column: str,
-    db: Session
-):
+def save_upload(filename, content: bytes, target_column=None, db: Session = None):
     if not filename or not filename.lower().endswith(".csv"):
         raise DatasetError("Only .csv files are supported")
+
     if not content.strip():
         raise DatasetError("File is empty")
 
-    # check the file is readable BEFORE saving anything
     try:
-        from io import BytesIO
         df = pd.read_csv(BytesIO(content))
     except Exception:
         raise DatasetError("File is not a valid CSV")
+
     if df.empty or len(df.columns) < 2:
         raise DatasetError("CSV needs at least 2 columns and 1 row")
-    if target_column not in df.columns:
-        raise DatasetError(
-            f"Target column '{target_column}' not found. "
-            f"Available columns: {list(df.columns)}")
+
+    if target_column:
+        if target_column not in df.columns:
+            raise DatasetError(
+                f"Column '{target_column}' was not found in the uploaded dataset."
+            )
 
     ORIGINAL_DIR.mkdir(parents=True, exist_ok=True)
+
     dataset_id = uuid.uuid4().hex[:12]
     csv_path, meta_path = _paths(dataset_id)
-    csv_path.write_bytes(content)  # saved exactly as uploaded, never changed
 
-    meta = {"dataset_id": dataset_id, "filename": filename,
-            "target_column": target_column,
-            "rows": len(df), "columns": len(df.columns),
-            "original_path": str(csv_path)}
-    meta_path.write_text(json.dumps(meta))
+    csv_path.write_bytes(content)
+
+    meta = {
+        "dataset_id": dataset_id,
+        "filename": filename,
+        "target_column": target_column or None,
+        "rows": len(df),
+        "columns": len(df.columns),
+        "column_names": [str(c) for c in df.columns],
+        "original_path": str(csv_path),
+    }
+
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
 
     try:
         file_hash = hashlib.sha256(content).hexdigest()
@@ -99,7 +108,6 @@ def save_upload(
             description="Original CSV uploaded and SHA-256 fingerprint generated"
         )
         db.add(event)
-
         db.commit()
 
     except Exception:
@@ -116,58 +124,120 @@ def save_upload(
 
 def get_profile(dataset_id):
     meta, df = _load(dataset_id)
-    t = meta["target_column"]
-    return {
+
+    target_column = meta.get("target_column")
+
+    profile = {
         "dataset_id": dataset_id,
+        "filename": meta.get("filename"),
         "rows": len(df),
         "columns": len(df.columns),
-        "column_types": {c: str(df[c].dtype) for c in df.columns},
-        "missing_values": {c: int(df[c].isna().sum()) for c in df.columns},
+        "column_types": {
+            c: str(df[c].dtype) for c in df.columns
+        },
+        "missing_values": {
+            c: int(df[c].isna().sum()) for c in df.columns
+        },
         "duplicate_rows": int(df.duplicated().sum()),
-        "target_column": t,
-        "class_distribution": {str(k): int(v)
-                               for k, v in df[t].value_counts().items()},
+        "target_column": target_column,
+        "target_column_available": bool(
+            target_column and target_column in df.columns
+        ),
     }
+
+    if target_column and target_column in df.columns:
+        profile["class_distribution"] = {
+            str(k): int(v)
+            for k, v in df[target_column].value_counts().items()
+        }
+    else:
+        profile["class_distribution"] = None
+
+    return profile
 
 
 def preprocess(dataset_id):
-    meta, df = _load(dataset_id)  # original is only READ, never changed
-    t = meta["target_column"]
+    meta, df = _load(dataset_id)
+
+    target_column = meta.get("target_column")
     df = df.copy()
-    df.insert(0, "record_id", range(len(df)))  # stable ID = original row number
 
-    df = df.dropna(subset=[t])
-    df = df.drop_duplicates(subset=[c for c in df.columns if c != "record_id"])
+    df.insert(0, "record_id", range(len(df)))
 
-    features = [c for c in df.columns if c not in ("record_id", t)]
-    for c in features:
-        if pd.api.types.is_numeric_dtype(df[c]):
-            df[c] = df[c].fillna(df[c].median())
+    original_rows = len(df)
+
+    # Only remove rows with missing target values when a target
+    # column was explicitly provided.
+    if target_column and target_column in df.columns:
+        df = df.dropna(subset=[target_column])
+
+    df = df.drop_duplicates(
+        subset=[c for c in df.columns if c != "record_id"]
+    )
+
+    feature_columns = [
+        c for c in df.columns
+        if c not in ("record_id", target_column)
+    ]
+
+    for column in feature_columns:
+        if pd.api.types.is_numeric_dtype(df[column]):
+            median = df[column].median()
+            df[column] = df[column].fillna(
+                median if pd.notna(median) else 0
+            )
         else:
-            mode = df[c].mode()
-            df[c] = df[c].fillna(mode.iloc[0] if len(mode) else "unknown")
+            mode = df[column].mode()
+            fill_value = mode.iloc[0] if len(mode) else "unknown"
+            df[column] = df[column].fillna(fill_value)
 
-    cat = [c for c in features if not pd.api.types.is_numeric_dtype(df[c])]
-    df = pd.get_dummies(df, columns=cat)
+    categorical_columns = [
+        c for c in feature_columns
+        if not pd.api.types.is_numeric_dtype(df[c])
+    ]
+
+    if categorical_columns:
+        df = pd.get_dummies(
+            df,
+            columns=categorical_columns
+        )
 
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    out = PROCESSED_DIR / f"{dataset_id}_processed.csv"
-    df.to_csv(out, index=False)
+
+    output_path = PROCESSED_DIR / f"{dataset_id}_processed.csv"
+    df.to_csv(output_path, index=False)
+
+    final_features = [
+        c for c in df.columns
+        if c not in ("record_id", target_column)
+    ]
+
+    notes = [
+        "The original uploaded CSV was preserved.",
+        "Duplicate records were removed.",
+        "Numeric missing values were filled using the column median.",
+        "Categorical missing values were filled using the most frequent value.",
+        "Categorical feature columns were converted into numeric indicators.",
+    ]
+
+    if target_column:
+        notes.insert(
+            1,
+            "Rows with missing target values were removed."
+        )
+    else:
+        notes.insert(
+            1,
+            "No target column was required for integrity scanning."
+        )
 
     return {
         "dataset_id": dataset_id,
-        "processed_path": str(out),
-        "target_column": t,
+        "processed_path": str(output_path),
+        "target_column": target_column,
         "record_id_column": "record_id",
-        "feature_columns": [c for c in df.columns
-                            if c not in ("record_id", t)],
-        "rows_before": meta["rows"],
+        "feature_columns": final_features,
+        "rows_before": original_rows,
         "rows_after": len(df),
-        "notes": [
-            "Rows with missing target dropped",
-            "Duplicate rows dropped",
-            "Numeric missing values filled with median",
-            "Categorical missing values filled with most frequent value",
-            "Categorical columns one-hot encoded",
-        ],
+        "notes": notes,
     }
