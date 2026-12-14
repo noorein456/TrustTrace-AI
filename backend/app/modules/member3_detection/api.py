@@ -23,7 +23,6 @@ router = APIRouter(
 
 
 class DetectRequest(BaseModel):
-    # Internal detection defaults.
     threshold: float = Field(default=0.60, ge=0, le=1)
     contamination: float = Field(default=0.08, gt=0, le=0.5)
     neighbors: int = Field(default=5, ge=1)
@@ -32,11 +31,82 @@ class DetectRequest(BaseModel):
     weight_label: float = Field(default=0.35, ge=0)
     weight_missing: float = Field(default=0.15, ge=0)
 
-    # Optional target column supplied for label-flipping simulations.
+    # Supplied only when the user selects label flipping.
     target_column: str | None = None
 
     attack_simulation: str | None = None
     attack_fraction: float = Field(default=0.10, gt=0, le=1)
+
+
+def _restore_original_target(
+    dataset_id: str,
+    data: pd.DataFrame,
+    target_column: str,
+) -> pd.DataFrame:
+    """Restore original target values using preprocessing record IDs."""
+
+    original_path = ORIGINAL_DIR / f"{dataset_id}.csv"
+
+    if not original_path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Original uploaded CSV could not be found.",
+        )
+
+    original = pd.read_csv(original_path)
+
+    if target_column not in original.columns:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Target column '{target_column}' does not exist in the uploaded CSV.",
+        )
+
+    if "record_id" not in data.columns:
+        raise HTTPException(
+            status_code=400,
+            detail="Processed records are missing their record IDs. Preprocess the dataset again.",
+        )
+
+    # Preprocessing assigns record_id before removing duplicate rows.
+    # Therefore each processed row can be matched to its original row.
+    original_target = original[target_column].copy()
+    original_target.index = original_target.index.astype(str)
+
+    record_ids = data["record_id"].astype(str)
+
+    restored_values = record_ids.map(original_target)
+
+    if restored_values.isna().all():
+        raise HTTPException(
+            status_code=400,
+            detail="Could not match processed records to their original target values.",
+        )
+
+    result = data.copy(deep=True)
+
+    # Remove one-hot columns generated from this categorical target.
+    # The original target values are restored below.
+    if not pd.api.types.is_numeric_dtype(original[target_column]):
+        categories = original[target_column].dropna().unique()
+
+        encoded_columns = [
+            f"{target_column}_{category}"
+            for category in categories
+        ]
+
+        result = result.drop(
+            columns=[
+                column
+                for column in encoded_columns
+                if column in result.columns
+            ],
+            errors="ignore",
+        )
+
+    # Restore the original target values, including categorical labels.
+    result[target_column] = restored_values.to_numpy()
+
+    return result
 
 
 @router.post("/{dataset_id}/detect")
@@ -68,8 +138,6 @@ def detect_dataset(
 
         req = request or DetectRequest()
 
-        # Prefer a target column supplied in this request.
-        # Otherwise, use the target column saved in dataset metadata.
         target_column = (
             req.target_column
             if req.target_column
@@ -95,33 +163,37 @@ def detect_dataset(
 
         original_record_count = len(data)
 
-        # Validate the target column only when label flipping is requested.
+        # Restore the original target only for label-flipping simulation.
         if req.attack_simulation == "label_flipping":
 
             if not target_column:
                 raise HTTPException(
                     status_code=400,
-                    detail=(
-                        "Select a target column to run label flipping."
-                    ),
+                    detail="Select a target column to run label flipping.",
                 )
 
-            if target_column not in data.columns:
+            data = _restore_original_target(
+                dataset_id,
+                data,
+                target_column,
+            )
+
+            if data[target_column].nunique(dropna=True) < 2:
                 raise HTTPException(
                     status_code=400,
                     detail=(
-                        f"Target column '{target_column}' was not found "
-                        "in the prepared dataset."
+                        "Label flipping requires at least two "
+                        "distinct non-null values in the selected column."
                     ),
                 )
 
-        # Simulations work on a copy and do not overwrite the saved CSV.
+        # Simulations operate on copies and never overwrite uploaded files.
         if req.attack_simulation:
             data = simulate_attack(
                 data,
                 req.attack_simulation,
                 fraction=req.attack_fraction,
-                label_column=target_column,
+                label_column=target_column or "label",
             )
 
         config = DetectionConfig(
@@ -150,10 +222,7 @@ def detect_dataset(
         not_flagged_count = len(records) - review_required_count
 
         review_percentage = (
-            round(
-                review_required_count / len(records) * 100,
-                1
-            )
+            round(review_required_count / len(records) * 100, 1)
             if records else 0
         )
 
