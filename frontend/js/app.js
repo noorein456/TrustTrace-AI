@@ -1,681 +1,1332 @@
 
+/* =========================================================
+   TRUSTTRACE AI — FRONTEND / BACKEND INTEGRATION
+   API: FastAPI
+   ========================================================= */
+
 const API_BASE_URL = "http://127.0.0.1:8000";
 
-const viewContent = document.getElementById("viewContent");
-const navLinks = document.querySelectorAll(".nav-link");
-
-const pageInfo = {
-  datasets: {
-    title: "Datasets",
-    description: "Manage and inspect your machine learning datasets."
-  },
-  scan: {
-    title: "Pipeline Scan",
-    description: "Inspect training pipelines for suspicious data manipulation."
-  },
-  simulate: {
-    title: "Simulation",
-    description: "Explore the impact of manipulated training data."
-  },
-  compare: {
-    title: "Model Impact",
-    description: "Compare model performance on clean and manipulated data."
-  },
-  provenance: {
-    title: "Data Provenance",
-    description: "Trace dataset origins and transformations."
-  }
-};
-
+let currentDatasetId = localStorage.getItem("trusttrace_active_dataset") || "";
+let datasets = JSON.parse(localStorage.getItem("trusttrace_datasets") || "[]");
+let latestScan = null;
 let latestComparison = null;
 
-let uploadedDatasets = {};
+const viewContent = document.getElementById("viewContent");
+const pageTitle = document.getElementById("pageTitle");
+const pageDescription = document.getElementById("pageDescription");
+const navLinks = document.querySelectorAll(".nav-link");
 
-try {
-  uploadedDatasets = JSON.parse(
-    localStorage.getItem("trusttrace_datasets") || "{}"
-  );
-} catch {
-  uploadedDatasets = {};
+/* -------------------- GENERAL HELPERS -------------------- */
+
+function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+    })[char]);
 }
 
-
-function setText(id, value) {
-  const element = document.getElementById(id);
-  if (element) element.textContent = value;
+function humanize(value) {
+    return String(value ?? "")
+        .replace(/[_-]/g, " ")
+        .replace(/\b\w/g, char => char.toUpperCase());
 }
 
-function showNotice(message, type = "info") {
-  const notice = document.getElementById("notice");
-  if (!notice) return;
-
-  notice.textContent = message;
-  notice.className = `notice ${type}`;
-  notice.hidden = false;
+function showNotice(message, type = "") {
+    return `<p class="notice ${type}">${escapeHTML(message)}</p>`;
 }
 
-
-function renderPlaceholder(title, description, member) {
-  const details = {
-    "Member 1": {
-      icon: "📁",
-      features: ["Dataset registration", "Dataset validation", "Dataset statistics"]
-    },
-    "Member 3": {
-      icon: "🔍",
-      features: ["Pipeline scanning", "Manipulation detection", "Security findings"]
-    },
-    "Team integration": {
-      icon: "🧪",
-      features: ["Manipulation scenarios", "Experiment configuration", "Impact analysis"]
-    },
-    "Member 2": {
-      icon: "🔗",
-      features: ["Dataset lineage", "Transformation history", "Provenance verification"]
+function setNotice(id, message, type = "") {
+    const element = document.getElementById(id);
+    if (element) {
+        element.className = `notice ${type}`;
+        element.textContent = message;
     }
-  };
-
-  const item = details[member] || details["Team integration"];
-
-  viewContent.innerHTML = `
-    <div class="panel coming-soon-panel">
-      <div class="coming-icon">${item.icon}</div>
-      <div class="tag">MODULE INTEGRATION PENDING</div>
-      <h2>${title}</h2>
-      <p>${description}</p>
-
-      <h3>Planned capabilities</h3>
-      <div class="coming-features">
-        ${item.features.map(feature =>
-          `<div class="coming-feature">
-            <span>✦</span> ${feature}
-          </div>`
-        ).join("")}
-      </div>
-
-      <div class="coming-footer">
-        <span class="coming-dot"></span>
-        Awaiting ${member} module integration
-      </div>
-    </div>
-  `;
 }
 
+function setLoading(button, loading, originalText = "Please wait...") {
+    if (!button) return;
+    if (loading) {
+        button.dataset.originalText = button.textContent;
+        button.disabled = true;
+        button.textContent = originalText;
+    } else {
+        button.disabled = false;
+        button.textContent = button.dataset.originalText || "Submit";
+    }
+}
 
+async function apiRequest(path, options = {}) {
+    let response;
 
-function renderDatasets() {
-  viewContent.innerHTML = `
-    <div class="section-head">
-      <div>
-        <div class="tag">Dataset management</div>
-        <h2>Dataset Workspace</h2>
-        <p>Upload the three datasets required for model impact evaluation.</p>
-      </div>
-    </div>
+    try {
+        response = await fetch(`${API_BASE_URL}${path}`, options);
+    } catch (error) {
+        throw new Error(
+            "Cannot connect to the TrustTrace backend. Make sure the FastAPI server is running."
+        );
+    }
 
-    <div class="grid-three">
-      <div class="panel">
-        <h3>Clean Training Data</h3>
-        <p class="muted">Original, unmanipulated training records.</p>
-        <input type="file" id="cleanFile" accept=".csv">
-        <p id="cleanStatus" class="muted">No file uploaded</p>
-      </div>
+    const contentType = response.headers.get("content-type") || "";
+    let data;
 
-      <div class="panel">
-        <h3>Manipulated Training Data</h3>
-        <p class="muted">Training records containing manipulated values.</p>
-        <input type="file" id="manipulatedFile" accept=".csv">
-        <p id="manipulatedStatus" class="muted">No file uploaded</p>
-      </div>
+    if (contentType.includes("application/json")) {
+        data = await response.json();
+    } else {
+        data = await response.text();
+    }
 
-      <div class="panel">
-        <h3>Untouched Test Data</h3>
-        <p class="muted">Independent test records used for evaluation.</p>
-        <input type="file" id="testFile" accept=".csv">
-        <p id="testStatus" class="muted">No file uploaded</p>
-      </div>
-    </div>
+    if (!response.ok) {
+        let message = "";
 
-    <div class="panel" style="margin-top:22px">
-      <h3>Dataset upload status</h3>
-      <p id="datasetSummary" class="muted"></p>
-      <button class="btn primary" id="goToCompare">Continue to Model Comparison</button>
-    </div>
-  `;
-
-  const uploadFields = [
-    ["cleanFile", "clean_train_data", "cleanStatus"],
-    ["manipulatedFile", "manipulated_train_data", "manipulatedStatus"],
-    ["testFile", "test_data", "testStatus"]
-  ];
-
-  uploadFields.forEach(([inputId, datasetKey, statusId]) => {
-    document.getElementById(inputId).addEventListener("change", async (event) => {
-      const file = event.target.files[0];
-      if (!file) return;
-
-      try {
-        const text = await file.text();
-        const records = parseCSV(text);
-
-        if (!records.length) {
-          throw new Error("The CSV file contains no data records.");
+        if (typeof data === "string") {
+            message = data;
+        } else {
+            message = data.detail || data.message || JSON.stringify(data);
         }
 
-        uploadedDatasets[datasetKey] = records;
-        localStorage.setItem(
-          "trusttrace_datasets",
-          JSON.stringify(uploadedDatasets)
-        );
+        throw new Error(`${response.status}: ${message}`);
+    }
 
-        setText(statusId, `✓ ${file.name} — ${records.length} records`);
-        updateDatasetSummary();
-      } catch (error) {
-        setText(statusId, `Upload error: ${error.message}`);
-      }
-    });
-  });
-
-  document.getElementById("goToCompare").addEventListener("click", () => {
-    navigateTo("compare");
-  });
-
-  updateDatasetSummary();
+    return data;
 }
 
-function parseCSV(csvText) {
-  const rows = [];
-  let row = [];
-  let cell = "";
-  let insideQuotes = false;
+function saveDatasets() {
+    localStorage.setItem("trusttrace_datasets", JSON.stringify(datasets));
+    localStorage.setItem("trusttrace_active_dataset", currentDatasetId);
+}
 
-  for (let i = 0; i < csvText.length; i++) {
-    const char = csvText[i];
+function rememberDataset(dataset) {
+    const index = datasets.findIndex(item => item.dataset_id === dataset.dataset_id);
 
-    if (char === '"' && insideQuotes && csvText[i + 1] === '"') {
-      cell += '"';
-      i++;
-    } else if (char === '"') {
-      insideQuotes = !insideQuotes;
-    } else if (char === "," && !insideQuotes) {
-      row.push(cell.trim());
-      cell = "";
-    } else if ((char === "\n" || char === "\r") && !insideQuotes) {
-      if (char === "\r" && csvText[i + 1] === "\n") i++;
-
-      row.push(cell.trim());
-      if (row.some(value => value !== "")) rows.push(row);
-
-      row = [];
-      cell = "";
+    if (index >= 0) {
+        datasets[index] = { ...datasets[index], ...dataset };
     } else {
-      cell += char;
+        datasets.unshift(dataset);
     }
-  }
 
-  row.push(cell.trim());
-  if (row.some(value => value !== "")) rows.push(row);
+    currentDatasetId = dataset.dataset_id;
+    saveDatasets();
+    updateDashboardStats();
+}
 
-  if (rows.length < 2) {
-    throw new Error("CSV needs a header row and at least one data row.");
-  }
+function getActiveDataset() {
+    return datasets.find(item => item.dataset_id === currentDatasetId);
+}
 
-  const headers = rows[0].map(header => header.trim());
+function requireDataset() {
+    if (!currentDatasetId) {
+        alert("Upload a dataset first.");
+        navigateTo("datasets");
+        return false;
+    }
+    return true;
+}
 
-  if (headers.some(header => !header)) {
-    throw new Error("Every CSV column must have a header.");
-  }
-
-  return rows.slice(1).map(values => {
-    const record = {};
-
-    headers.forEach((header, index) => {
-      const value = (values[index] || "").trim();
-
-      if (value === "") {
-        record[header] = null;
-      } else if (value.toLowerCase() === "true") {
-        record[header] = true;
-      } else if (value.toLowerCase() === "false") {
-        record[header] = false;
-      } else if (!Number.isNaN(Number(value))) {
-        record[header] = Number(value);
-      } else {
-        record[header] = value;
-      }
+function formatNumber(value, digits = 2) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return value ?? "—";
+    return number.toLocaleString(undefined, {
+        maximumFractionDigits: digits
     });
-
-    return record;
-  });
 }
 
-function updateDatasetSummary() {
-  const keys = [
-    "clean_train_data",
-    "manipulated_train_data",
-    "test_data"
-  ];
+function formatPercent(value) {
+    if (value === null || value === undefined || value === "") return "—";
 
-  const uploaded = keys.filter(key => uploadedDatasets[key]?.length);
+    let number = Number(value);
+    if (!Number.isFinite(number)) return escapeHTML(value);
 
-  setText(
-    "datasetSummary",
-    `${uploaded.length} of 3 datasets uploaded. ` +
-    keys.map(key => {
-      const count = uploadedDatasets[key]?.length || 0;
-      return `${key}: ${count} records`;
-    }).join(" · ")
-  );
-
-  setText("datasetCount", uploaded.length);
+    if (number <= 1) number *= 100;
+    return `${number.toFixed(2)}%`;
 }
 
-
-function renderScan() {
-  renderPlaceholder(
-    "Pipeline security scan",
-    "This section will display detected issues and analysis results.",
-    "Member 3"
-  );
+function formatDate(value) {
+    if (!value) return "—";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
 }
 
-function renderSimulate() {
-  renderPlaceholder(
-    "Data manipulation simulation",
-    "This section will connect dataset manipulation experiments with model evaluation.",
-    "Team integration"
-  );
-}
+function objectTable(object, limit = 30) {
+    if (!object || typeof object !== "object") {
+        return `<p class="empty">${escapeHTML(object ?? "No information available.")}</p>`;
+    }
 
-function renderProvenance() {
-  renderPlaceholder(
-    "Dataset provenance",
-    "This section will display dataset lineage and transformation history.",
-    "Member 2"
-  );
-}
+    const entries = Array.isArray(object)
+        ? object.slice(0, limit).map((value, index) => [index + 1, value])
+        : Object.entries(object).slice(0, limit);
 
-function renderCompare() {
-  viewContent.innerHTML = `
-    <div class="section-head">
-      <div>
-        <div class="tag"> · Model Impact</div>
-        <h2>Clean vs Manipulated Data</h2>
-        <p>Evaluate both models against the same untouched test dataset.</p>
-      </div>
-    </div>
+    if (!entries.length) return `<p class="empty">No records available.</p>`;
 
-    <div class="panel">
-      <h3>Experiment configuration</h3>
-
-      <div class="field">
-        <label for="targetColumn">Target column</label>
-        <input id="targetColumn" value="label" placeholder="e.g. label">
-      </div>
-
-      <div class="grid-two">
-        <div class="field">
-          <label for="cleanData">Clean training data (JSON)</label>
-          <textarea id="cleanData" rows="12" spellcheck="false"
-            placeholder="Paste a JSON array"></textarea>
+    return `
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Property</th><th>Value</th></tr></thead>
+                <tbody>
+                    ${entries.map(([key, value]) => `
+                        <tr>
+                            <td>${escapeHTML(humanize(key))}</td>
+                            <td>${escapeHTML(
+                                typeof value === "object"
+                                    ? JSON.stringify(value)
+                                    : value
+                            )}</td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
         </div>
+    `;
+}
 
-        <div class="field">
-          <label for="manipulatedData">Manipulated training data (JSON)</label>
-          <textarea id="manipulatedData" rows="12" spellcheck="false"
-            placeholder="Paste a JSON array"></textarea>
+function resultCard(title, value, description = "") {
+    return `
+        <article class="result-card">
+            <h3>${escapeHTML(title)}</h3>
+            <h2>${escapeHTML(value)}</h2>
+            ${description ? `<p>${escapeHTML(description)}</p>` : ""}
+        </article>
+    `;
+}
+
+function sectionHeading(title, description) {
+    return `
+        <div class="section-head">
+            <h2>${escapeHTML(title)}</h2>
+            <p>${escapeHTML(description)}</p>
         </div>
-      </div>
-
-      <div class="field">
-        <label for="testData">Untouched test data (JSON)</label>
-        <textarea id="testData" rows="7" spellcheck="false"
-          placeholder="Paste a JSON array"></textarea>
-      </div>
-
-      <div class="actions">
-        <button class="btn secondary" id="sampleButton">Load Sample Data</button>
-        <button class="btn primary" id="compareButton">Run Comparison</button>
-      </div>
-
-      <div id="notice" class="notice" hidden></div>
-    </div>
-
-    <div id="comparisonResults" class="panel" style="margin-top:22px">
-      <h3>Comparison results</h3>
-      <p class="muted">Run an experiment to see model performance metrics.</p>
-    </div>
-
-    <div class="panel" style="margin-top:22px">
-      <div class="section-head">
-        <div>
-          <h3>Saved experiment reports</h3>
-          <p>Previously saved model impact comparisons.</p>
-        </div>
-        <button class="btn secondary" id="refreshReports">Refresh</button>
-      </div>
-      <div id="reportHistory">
-        <p class="muted">Loading reports...</p>
-      </div>
-    </div>
-  `;
-
-  document.getElementById("sampleButton").addEventListener("click", loadSampleData);
-  document.getElementById("compareButton").addEventListener("click", runComparison);
-  document.getElementById("refreshReports").addEventListener("click", loadReports);
-
-if (uploadedDatasets.clean_train_data) {
-  document.getElementById("cleanData").value =
-    JSON.stringify(uploadedDatasets.clean_train_data, null, 2);
+    `;
 }
 
-if (uploadedDatasets.manipulated_train_data) {
-  document.getElementById("manipulatedData").value =
-    JSON.stringify(uploadedDatasets.manipulated_train_data, null, 2);
-}
+/* -------------------- DASHBOARD -------------------- */
 
-if (uploadedDatasets.test_data) {
-  document.getElementById("testData").value =
-    JSON.stringify(uploadedDatasets.test_data, null, 2);
-}
+function updateDashboardStats() {
+    const datasetCount = document.getElementById("datasetCount");
+    const scanCount = document.getElementById("scanCount");
+    const reportCount = document.getElementById("reportCount");
 
-loadReports();
-}
+    if (datasetCount) datasetCount.textContent = datasets.length;
 
-function loadSampleData() {
-  const clean = [
-    { feature1: 1, feature2: 2, label: 0 },
-    { feature1: 2, feature2: 3, label: 0 },
-    { feature1: 3, feature2: 2, label: 0 },
-    { feature1: 2, feature2: 4, label: 0 },
-    { feature1: 7, feature2: 8, label: 1 },
-    { feature1: 8, feature2: 7, label: 1 },
-    { feature1: 9, feature2: 8, label: 1 },
-    { feature1: 8, feature2: 9, label: 1 }
-  ];
-
-  const manipulated = [
-    { feature1: 1, feature2: 2, label: 0 },
-    { feature1: 2, feature2: 3, label: 0 },
-    { feature1: 3, feature2: 2, label: 1 },
-    { feature1: 2, feature2: 4, label: 0 },
-    { feature1: 7, feature2: 8, label: 1 },
-    { feature1: 8, feature2: 7, label: 0 },
-    { feature1: 9, feature2: 8, label: 1 },
-    { feature1: 8, feature2: 9, label: 1 }
-  ];
-
-  const test = [
-    { feature1: 1, feature2: 3, label: 0 },
-    { feature1: 3, feature2: 3, label: 0 },
-    { feature1: 7, feature2: 7, label: 1 },
-    { feature1: 9, feature2: 9, label: 1 }
-  ];
-
-  document.getElementById("cleanData").value = JSON.stringify(clean, null, 2);
-  document.getElementById("manipulatedData").value = JSON.stringify(manipulated, null, 2);
-  document.getElementById("testData").value = JSON.stringify(test, null, 2);
-
-  showNotice("Sample experiment data loaded.", "success");
-}
-
-async function runComparison() {
-  const button = document.getElementById("compareButton");
-  const results = document.getElementById("comparisonResults");
-
-  let clean;
-  let manipulated;
-  let test;
-
-  try {
-    clean = JSON.parse(document.getElementById("cleanData").value);
-    manipulated = JSON.parse(document.getElementById("manipulatedData").value);
-    test = JSON.parse(document.getElementById("testData").value);
-
-    if (!Array.isArray(clean) || !Array.isArray(manipulated) || !Array.isArray(test)) {
-      throw new Error("All three datasets must be JSON arrays.");
+    if (scanCount) {
+        scanCount.textContent = latestScan
+            ? formatNumber(latestScan.review_required_count ?? latestScan.records?.length ?? 0, 0)
+            : "—";
     }
 
-    if (!clean.length || !manipulated.length || !test.length) {
-      throw new Error("All three datasets must contain at least one record.");
+    if (reportCount) {
+        reportCount.textContent = localStorage.getItem("trusttrace_report_count") || "0";
     }
-  } catch (error) {
-    showNotice(`Invalid input: ${error.message}`, "error");
-    return;
-  }
-
-  const targetColumn = document.getElementById("targetColumn").value.trim();
-
-  if (!targetColumn) {
-    showNotice("Enter a target column name.", "error");
-    return;
-  }
-
-  button.disabled = true;
-  button.textContent = "Running experiment...";
-  results.textContent = "Evaluating models. Please wait...";
-
-  try {
-    const response = await fetch(`${API_BASE_URL}/model-impact/compare`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        target_column: targetColumn,
-        clean_train_data: clean,
-        manipulated_train_data: manipulated,
-        test_data: test
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || data.message || JSON.stringify(data));
-    }
-
-    latestComparison = data;
-    renderResults(data);
-    showNotice("Model comparison completed successfully.", "success");
-    loadReports();
-  } catch (error) {
-    results.textContent = `Comparison failed: ${error.message}`;
-    showNotice(`Could not complete comparison: ${error.message}`, "error");
-  } finally {
-    button.disabled = false;
-    button.textContent = "Run Comparison";
-  }
-}
-
-function renderResults(data) {
-  const container = document.getElementById("comparisonResults");
-  container.replaceChildren();
-
-  const heading = document.createElement("h3");
-  heading.textContent = "Comparison results";
-  container.appendChild(heading);
-
-  const summary = document.createElement("p");
-  summary.className = "muted";
-  summary.textContent =
-    `Target: ${data.target_column ?? "—"} · ` +
-    `Evaluation: ${data.evaluation_method ?? "—"}`;
-  container.appendChild(summary);
-
-  const models = data.models;
-
-  if (!models || typeof models !== "object") {
-    appendSafeValue(container, data);
-    return;
-  }
-
-  const entries = Array.isArray(models)
-    ? models.map((model, index) => [model.model_name || `Model ${index + 1}`, model])
-    : Object.entries(models);
-
-  entries.forEach(([name, model]) => {
-    const card = document.createElement("div");
-    card.className = "result-card";
-
-    const title = document.createElement("h4");
-    title.textContent = name;
-    card.appendChild(title);
-
-    appendSafeValue(card, model);
-    container.appendChild(card);
-  });
-
-  const otherData = { ...data };
-  delete otherData.models;
-
-  if (Object.keys(otherData).length) {
-    const extra = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Additional experiment details";
-    extra.appendChild(summary);
-    appendSafeValue(extra, otherData);
-    container.appendChild(extra);
-  }
-}
-
-function appendSafeValue(parent, value, depth = 0) {
-  if (depth > 5) return;
-
-  if (value === null || typeof value !== "object") {
-    const line = document.createElement("p");
-    line.textContent = String(value);
-    parent.appendChild(line);
-    return;
-  }
-
-  const entries = Array.isArray(value)
-    ? value.map((item, index) => [index, item])
-    : Object.entries(value);
-
-  const table = document.createElement("table");
-  table.className = "data-table";
-
-  entries.forEach(([key, item]) => {
-    const row = document.createElement("tr");
-    const heading = document.createElement("th");
-    const cell = document.createElement("td");
-
-    heading.textContent = String(key).replaceAll("_", " ");
-
-    if (item !== null && typeof item === "object") {
-      cell.textContent = JSON.stringify(item);
-    } else {
-      cell.textContent = item === null ? "—" : String(item);
-    }
-
-    row.append(heading, cell);
-    table.appendChild(row);
-  });
-
-  parent.appendChild(table);
-}
-
-async function loadReports() {
-  const history = document.getElementById("reportHistory");
-  if (!history) return;
-
-  try {
-    const response = await fetch(`${API_BASE_URL}/model-impact/reports`);
-
-    if (!response.ok) {
-      throw new Error("Unable to retrieve reports.");
-    }
-
-    const data = await response.json();
-    const reports = Array.isArray(data) ? data : data.reports || [];
-
-    setText("reportCount", reports.length);
-
-    history.replaceChildren();
-
-    if (!reports.length) {
-      const empty = document.createElement("p");
-      empty.className = "muted";
-      empty.textContent = "No saved reports yet. Run your first comparison.";
-      history.appendChild(empty);
-      return;
-    }
-
-    reports.forEach((report) => {
-      const item = document.createElement("div");
-      item.className = "report-row";
-
-      const title = document.createElement("strong");
-      title.textContent = `Report #${report.id ?? "—"}`;
-
-      const details = document.createElement("p");
-      details.className = "muted";
-      details.textContent =
-        `Target: ${report.target_column ?? "—"} · ` +
-        `Created: ${report.created_at ?? "Date unavailable"}`;
-
-      item.append(title, details);
-      history.appendChild(item);
-    });
-  } catch (error) {
-    history.textContent = `Report history unavailable: ${error.message}`;
-  }
 }
 
 async function checkBackendConnection() {
-  try {
-    const response = await fetch(`${API_BASE_URL}/health`);
+    const status = document.getElementById("connectionStatus");
+    const apiStatus = document.getElementById("apiStatus");
+    const dot = document.querySelector(".connection .status-dot");
 
-    if (!response.ok) throw new Error("API unavailable");
+    try {
+        await apiRequest("/health");
 
-    const data = await response.json();
-
-    setText("connectionStatus", "Backend connected");
-    setText("apiStatus", "Online");
-
-    const dot = document.querySelector(".status-dot");
-    if (dot) dot.classList.add("online");
-  } catch (error) {
-    setText("connectionStatus", "Backend disconnected");
-    setText("apiStatus", "Offline");
-
-    const dot = document.querySelector(".status-dot");
-    if (dot) dot.classList.remove("online");
-  }
+        if (status) status.textContent = "Backend connected";
+        if (apiStatus) apiStatus.textContent = "Online";
+        if (dot) dot.style.background = "#4ade80";
+    } catch (error) {
+        if (status) status.textContent = "Backend offline";
+        if (apiStatus) apiStatus.textContent = "Offline";
+        if (dot) dot.style.background = "#fb7185";
+    }
 }
+
+/* -------------------- NAVIGATION -------------------- */
+
+const pageInfo = {
+    datasets: {
+        title: "Dataset Workspace",
+        description: "Upload, prepare, and inspect your machine learning dataset."
+    },
+    scan: {
+        title: "Detection & Scan",
+        description: "Inspect a prepared dataset for suspicious or potentially manipulated records."
+    },
+    simulate: {
+        title: "Data Manipulation Simulation",
+        description: "Run controlled manipulation scenarios and inspect the resulting detection output."
+    },
+    compare: {
+        title: "Model Impact Analysis",
+        description: "Compare model performance on clean and manipulated training data."
+    },
+    provenance: {
+        title: "Dataset Provenance",
+        description: "Inspect dataset fingerprints, version history, and recorded provenance events."
+    }
+};
 
 function navigateTo(view) {
-  const info = pageInfo[view];
-  if (!info) return;
+    if (!pageInfo[view]) view = "datasets";
 
-  navLinks.forEach((link) => {
-    link.classList.toggle("active", link.dataset.view === view);
-  });
+    navLinks.forEach(link => {
+        link.classList.toggle("active", link.dataset.view === view);
+    });
 
-  setText("pageTitle", info.title);
-  setText("pageDescription", info.description);
+    pageTitle.textContent = pageInfo[view].title;
+    pageDescription.textContent = pageInfo[view].description;
 
-  switch (view) {
-    case "datasets":
-      renderDatasets();
-      break;
-    case "scan":
-      renderScan();
-      break;
-    case "simulate":
-      renderSimulate();
-      break;
-    case "compare":
-      renderCompare();
-      break;
-    case "provenance":
-      renderProvenance();
-      break;
-  }
+    if (view === "datasets") renderDatasets();
+    if (view === "scan") renderScan();
+    if (view === "simulate") renderSimulate();
+    if (view === "compare") renderCompare();
+    if (view === "provenance") renderProvenance();
 }
 
-navLinks.forEach((link) => {
-  link.addEventListener("click", () => navigateTo(link.dataset.view));
+navLinks.forEach(link => {
+    link.addEventListener("click", () => navigateTo(link.dataset.view));
 });
 
-checkBackendConnection();
-navigateTo("datasets");
+/* -------------------- DATASET UPLOAD -------------------- */
+
+function renderDatasets() {
+    viewContent.innerHTML = `
+        ${sectionHeading(
+            "Upload your dataset",
+            "Upload a CSV file to register it with TrustTrace AI. The backend stores the dataset and generates its fingerprint."
+        )}
+
+        <div class="panel glass">
+            <h3>Dataset registration</h3>
+
+            <form id="uploadForm">
+                <div class="field">
+                    <label for="datasetFile">Choose CSV dataset</label>
+                    <input type="file" id="datasetFile" accept=".csv,text/csv" required>
+                </div>
+
+                <div class="field">
+                    <label for="targetColumn">Target column</label>
+                    <input id="targetColumn" type="text"
+                        placeholder="Example: recovery_performance" required>
+                </div>
+
+                <div class="actions">
+                    <button class="btn btn-primary" id="uploadButton" type="submit">
+                        Upload and Prepare Dataset
+                    </button>
+                </div>
+                <div id="uploadStatus" aria-live="polite"></div>
+            </form>
+        </div>
+
+        <div id="datasetSummary"></div>
+
+        <div class="panel glass">
+            <h3>Previously uploaded datasets</h3>
+            <div id="datasetList"></div>
+        </div>
+    `;
+
+    renderDatasetList();
+
+    document.getElementById("uploadForm").addEventListener("submit", uploadDataset);
+    showActiveDatasetSummary();
+}
+
+async function uploadDataset(event) {
+    event.preventDefault();
+
+    const fileInput = document.getElementById("datasetFile");
+    const targetInput = document.getElementById("targetColumn");
+    const button = document.getElementById("uploadButton");
+    const status = document.getElementById("uploadStatus");
+
+    const file = fileInput.files[0];
+    const targetColumn = targetInput.value.trim();
+
+    if (!file) {
+        setNotice("uploadStatus", "Choose a CSV file first.", "error");
+        return;
+    }
+
+    if (!file.name.toLowerCase().endsWith(".csv")) {
+        setNotice("uploadStatus", "Only CSV files are supported.", "error");
+        return;
+    }
+
+    if (!targetColumn) {
+        setNotice("uploadStatus", "Enter the target column.", "error");
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("target_column", targetColumn);
+
+    setLoading(button, true, "Uploading dataset...");
+    status.innerHTML = showNotice("Uploading CSV and registering dataset...");
+
+    try {
+        const uploadResult = await apiRequest("/api/datasets/upload", {
+            method: "POST",
+            body: formData
+        });
+
+        const datasetId = uploadResult.dataset_id || uploadResult.id;
+
+        if (!datasetId) {
+            throw new Error("The upload response did not contain a dataset ID.");
+        }
+
+        const dataset = {
+            dataset_id: datasetId,
+            filename: uploadResult.filename || file.name,
+            target_column: uploadResult.target_column || targetColumn,
+            rows: uploadResult.rows ?? uploadResult.row_count ?? "—",
+            columns: uploadResult.columns ?? uploadResult.column_count ?? "—",
+            file_hash: uploadResult.file_hash || uploadResult.sha256 || "",
+            version: uploadResult.version ?? 1,
+            uploaded_at: new Date().toISOString()
+        };
+
+        rememberDataset(dataset);
+
+        status.innerHTML = showNotice(
+            "CSV uploaded successfully. Preparing the dataset...",
+            "success"
+        );
+
+        let profile = null;
+        let preprocess = null;
+
+        try {
+            profile = await apiRequest(
+                `/api/datasets/${encodeURIComponent(datasetId)}/profile`
+            );
+        } catch (error) {
+            console.warn("Dataset profile could not be loaded:", error);
+        }
+
+        try {
+            preprocess = await apiRequest(
+                `/api/datasets/${encodeURIComponent(datasetId)}/preprocess`,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({})
+                }
+            );
+        } catch (error) {
+            console.warn("Preprocessing response:", error.message);
+        }
+
+        dataset.profile = profile;
+        dataset.preprocess = preprocess;
+        rememberDataset(dataset);
+
+        status.innerHTML = showNotice(
+            preprocess
+                ? "Dataset uploaded and preprocessing completed successfully."
+                : "Dataset uploaded successfully. Preprocessing could not be completed automatically. Check the backend response.",
+            preprocess ? "success" : ""
+        );
+
+        showActiveDatasetSummary();
+        renderDatasetList();
+        updateDashboardStats();
+
+    } catch (error) {
+        status.innerHTML = showNotice(error.message, "error");
+    } finally {
+        setLoading(button, false);
+    }
+}
+
+function showActiveDatasetSummary() {
+    const container = document.getElementById("datasetSummary");
+    if (!container) return;
+
+    const dataset = getActiveDataset();
+
+    if (!dataset) {
+        container.innerHTML = `
+            <div class="panel glass">
+                <p class="empty">No active dataset selected. Upload a CSV to begin.</p>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="panel glass">
+            <h3>Active dataset</h3>
+            <div class="grid-three">
+                ${resultCard("File name", dataset.filename || "—")}
+                ${resultCard("Rows", formatNumber(dataset.rows, 0))}
+                ${resultCard("Columns", formatNumber(dataset.columns, 0))}
+            </div>
+
+            <div style="margin-top:18px">
+                <p class="notice">Dataset ID: ${escapeHTML(dataset.dataset_id)}</p>
+                <p class="notice">Target column: ${escapeHTML(dataset.target_column || "—")}</p>
+                <p class="notice">Version: ${escapeHTML(dataset.version ?? "—")}</p>
+                ${dataset.file_hash
+                    ? `<p class="notice">SHA-256: ${escapeHTML(dataset.file_hash)}</p>`
+                    : ""}
+            </div>
+
+            <div class="actions">
+                <button class="btn btn-secondary" onclick="navigateTo('scan')">Run detection</button>
+                <button class="btn btn-secondary" onclick="navigateTo('provenance')">View provenance</button>
+            </div>
+        </div>
+
+        ${dataset.preprocess ? `
+            <div class="panel glass">
+                <h3>Preprocessing summary</h3>
+                ${renderPreprocessSummary(dataset.preprocess)}
+            </div>
+        ` : ""}
+    `;
+}
+
+function renderPreprocessSummary(data) {
+    const rowsBefore = data.rows_before ?? data.original_rows ?? "—";
+    const rowsAfter = data.rows_after ?? data.processed_rows ?? "—";
+
+    return `
+        <div class="grid-three">
+            ${resultCard("Rows before", formatNumber(rowsBefore, 0))}
+            ${resultCard("Rows after", formatNumber(rowsAfter, 0))}
+            ${resultCard("Rows removed", rowsBefore !== "—" && rowsAfter !== "—"
+                ? formatNumber(Number(rowsBefore) - Number(rowsAfter), 0)
+                : "—")}
+        </div>
+        ${data.notes ? `<p class="notice">${escapeHTML(Array.isArray(data.notes) ? data.notes.join("; ") : data.notes)}</p>` : ""}
+    `;
+}
+
+function renderDatasetList() {
+    const container = document.getElementById("datasetList");
+    if (!container) return;
+
+    if (!datasets.length) {
+        container.innerHTML = `<p class="empty">No datasets uploaded yet.</p>`;
+        return;
+    }
+
+    container.innerHTML = datasets.map(dataset => `
+        <div class="report-row">
+            <div>
+                <strong>${escapeHTML(dataset.filename || "Dataset")}</strong>
+                <p>${escapeHTML(dataset.dataset_id)} · ${escapeHTML(dataset.rows)} rows</p>
+            </div>
+            <button class="btn btn-secondary"
+                onclick="selectDataset('${escapeHTML(dataset.dataset_id)}')">
+                ${dataset.dataset_id === currentDatasetId ? "Selected" : "Use dataset"}
+            </button>
+        </div>
+    `).join("");
+}
+
+function selectDataset(id) {
+    currentDatasetId = id;
+    saveDatasets();
+    renderDatasets();
+    updateDashboardStats();
+}
+
+/* -------------------- DETECTION / SCAN -------------------- */
+
+function renderScan() {
+    if (!requireDataset()) return;
+
+    viewContent.innerHTML = `
+        ${sectionHeading(
+            "Dataset integrity scan",
+            "Run the detection engine against the active prepared dataset. Flagged records require human review; they are not automatically declared malicious."
+        )}
+
+        <div class="panel glass">
+            <h3>Scan configuration</h3>
+            <p class="notice">Active dataset: ${escapeHTML(currentDatasetId)}</p>
+
+            <div class="grid-two">
+                <div class="field">
+                    <label for="scanThreshold">Detection threshold</label>
+                    <input type="number" id="scanThreshold" min="0" max="1"
+                        step="0.05" value="0.6">
+                </div>
+                <div class="field">
+                    <label for="scanContamination">Expected contamination</label>
+                    <input type="number" id="scanContamination" min="0.01" max="0.5"
+                        step="0.01" value="0.08">
+                </div>
+                <div class="field">
+                    <label for="scanNeighbors">Neighbors</label>
+                    <input type="number" id="scanNeighbors" min="1" value="5">
+                </div>
+            </div>
+
+            <div class="actions">
+                <button class="btn btn-primary" id="runScanButton" onclick="runDetection()">
+                    Run integrity scan
+                </button>
+            </div>
+            <div id="scanStatus"></div>
+        </div>
+
+        <div id="scanResults"></div>
+    `;
+}
+
+async function runDetection() {
+    const button = document.getElementById("runScanButton");
+    setLoading(button, true, "Scanning dataset...");
+
+    setNotice("scanStatus", "The detection engine is analysing the prepared dataset...");
+
+    const body = {
+        threshold: Number(document.getElementById("scanThreshold").value),
+        contamination: Number(document.getElementById("scanContamination").value),
+        neighbors: Number(document.getElementById("scanNeighbors").value),
+        weight_anomaly: 0.5,
+        weight_label: 0.35,
+        weight_missing: 0.15
+    };
+
+    try {
+        const result = await apiRequest(
+            `/api/datasets/${encodeURIComponent(currentDatasetId)}/detect`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+            }
+        );
+
+        latestScan = result;
+        updateDashboardStats();
+
+        document.getElementById("scanStatus").innerHTML =
+            showNotice("Detection completed successfully.", "success");
+
+        displayDetectionResults(result, "scanResults");
+
+    } catch (error) {
+        setNotice("scanStatus", error.message, "error");
+    } finally {
+        setLoading(button, false);
+    }
+}
+
+function displayDetectionResults(result, containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+
+    const records = result.records || result.flagged_records || result.results || [];
+    const total = result.record_count ?? result.original_record_count ?? "—";
+    const flagged = result.review_required_count ?? records.length;
+
+    const recordRows = records.slice(0, 50).map((record, index) => {
+        const id = record.record_id ?? record.id ?? record.index ?? index + 1;
+        const score = record.risk_score ?? record.anomaly_score ?? record.score;
+        const reason = record.reason ?? record.reasons ?? record.flags ?? "Requires review";
+
+        return `
+            <tr>
+                <td>${escapeHTML(id)}</td>
+                <td>${score !== undefined ? escapeHTML(formatNumber(score, 4)) : "—"}</td>
+                <td>${escapeHTML(Array.isArray(reason) ? reason.join(", ") : reason)}</td>
+                <td><span class="tag">Review required</span></td>
+            </tr>
+        `;
+    }).join("");
+
+    container.innerHTML = `
+        <div class="panel glass">
+            <h3>Detection summary</h3>
+            <div class="grid-three">
+                ${resultCard("Records analysed", formatNumber(total, 0))}
+                ${resultCard("Flagged for review", formatNumber(flagged, 0))}
+                ${resultCard("Records returned", formatNumber(records.length, 0))}
+            </div>
+            <p class="notice">A flagged record is a potential anomaly. Human verification is required before concluding that manipulation occurred.</p>
+        </div>
+
+        <div class="panel glass">
+            <h3>Records requiring review</h3>
+            ${records.length ? `
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr><th>Record</th><th>Risk / anomaly score</th><th>Reason</th><th>Status</th></tr>
+                        </thead>
+                        <tbody>${recordRows}</tbody>
+                    </table>
+                </div>
+                ${records.length > 50 ? `<p class="notice">Showing the first 50 records out of ${records.length} returned records.</p>` : ""}
+            ` : `<p class="empty">The detection API did not return individual flagged records. Check the summary above.</p>`}
+        </div>
+    `;
+}
+
+/* -------------------- SIMULATION -------------------- */
+
+function renderSimulate() {
+    if (!requireDataset()) return;
+
+    viewContent.innerHTML = `
+        ${sectionHeading(
+            "Controlled manipulation simulation",
+            "Select a simulation scenario. TrustTrace will invoke the detection endpoint with the selected attack simulation and return its analysis."
+        )}
+
+        <div class="panel glass">
+            <h3>Simulation settings</h3>
+            <p class="notice">Active dataset: ${escapeHTML(currentDatasetId)}</p>
+
+            <div class="field">
+                <label for="attackType">Manipulation scenario</label>
+                <select id="attackType">
+                    <option value="label_flipping">Label flipping</option>
+                    <option value="feature_manipulation">Feature manipulation</option>
+                    <option value="data_injection">Data injection</option>
+                </select>
+            </div>
+
+            <div class="field">
+                <label for="attackFraction">Affected data fraction</label>
+                <input type="number" id="attackFraction" min="0.01" max="0.5"
+                    step="0.01" value="0.08">
+            </div>
+
+            <div class="actions">
+                <button class="btn btn-primary" id="runSimulationButton"
+                    onclick="runSimulation()">
+                    Run simulation
+                </button>
+            </div>
+
+            <div id="simulationStatus"></div>
+        </div>
+
+       <div id="simulationResults"></div>
+       <div id="simulationDetectionResults"></div>
+    `;
+}
+
+async function runSimulation() {
+    const button = document.getElementById("runSimulationButton");
+    setLoading(button, true, "Running simulation...");
+
+    const body = {
+        threshold: 0.6,
+        contamination: 0.08,
+        neighbors: 5,
+        weight_anomaly: 0.5,
+        weight_label: 0.35,
+        weight_missing: 0.15,
+        attack_simulation: document.getElementById("attackType").value,
+        attack_fraction: Number(document.getElementById("attackFraction").value)
+    };
+
+    setNotice("simulationStatus", "Applying the selected simulation and running detection...");
+
+    try {
+        const result = await apiRequest(
+            `/api/datasets/${encodeURIComponent(currentDatasetId)}/detect`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+            }
+        );
+
+        document.getElementById("simulationStatus").innerHTML =
+            showNotice("Simulation and detection completed.", "success");
+
+        const simulation = result.simulation || {};
+        const container = document.getElementById("simulationResults");
+
+        container.innerHTML = `
+            <div class="panel glass">
+                <h3>Simulation report</h3>
+                <div class="grid-three">
+                    ${resultCard("Scenario", humanize(body.attack_simulation))}
+                    ${resultCard("Affected fraction", formatPercent(body.attack_fraction))}
+                    ${resultCard("Records flagged", formatNumber(result.review_required_count ?? result.records?.length ?? 0, 0))}
+                </div>
+                <p class="notice">This is a controlled simulation result, not evidence that the original uploaded file was maliciously altered.</p>
+                ${Object.keys(simulation).length
+                    ? `<h3 style="margin-top:20px">Simulation details</h3>${objectTable(simulation)}`
+                    : ""}
+            </div>
+        `;
+
+        displayDetectionResults(result, "simulationDetectionResults");
+
+    } catch (error) {
+        setNotice("simulationStatus", error.message, "error");
+    } finally {
+        setLoading(button, false);
+    }
+}
+
+/* -------------------- CSV PARSING FOR MODEL IMPACT -------------------- */
+
+function parseCSV(text) {
+    const rows = [];
+    let row = [];
+    let cell = "";
+    let insideQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        const next = text[i + 1];
+
+        if (char === '"' && insideQuotes && next === '"') {
+            cell += '"';
+            i++;
+        } else if (char === '"') {
+            insideQuotes = !insideQuotes;
+        } else if (char === "," && !insideQuotes) {
+            row.push(cell);
+            cell = "";
+        } else if ((char === "\n" || char === "\r") && !insideQuotes) {
+            if (char === "\r" && next === "\n") i++;
+            row.push(cell);
+            if (row.some(value => value.trim() !== "")) rows.push(row);
+            row = [];
+            cell = "";
+        } else {
+            cell += char;
+        }
+    }
+
+    row.push(cell);
+    if (row.some(value => value.trim() !== "")) rows.push(row);
+
+    if (rows.length < 2) {
+        throw new Error("The CSV file must contain a header and at least one data row.");
+    }
+
+    const headers = rows[0].map(value => value.trim().replace(/^\uFEFF/, ""));
+
+    return rows.slice(1).map(values => {
+        const record = {};
+        headers.forEach((header, index) => {
+            const value = (values[index] ?? "").trim();
+
+            if (value === "") {
+                record[header] = null;
+            } else if (!Number.isNaN(Number(value)) && value !== "") {
+                record[header] = Number(value);
+            } else {
+                record[header] = value;
+            }
+        });
+        return record;
+    });
+}
+
+async function readCSVFile(inputId) {
+    const input = document.getElementById(inputId);
+    const file = input?.files?.[0];
+
+    if (!file) throw new Error(`Please select ${input?.dataset.label || "all required CSV files"}.`);
+
+    return parseCSV(await file.text());
+}
+
+/* -------------------- MODEL IMPACT COMPARISON -------------------- */
+
+function renderCompare() {
+    viewContent.innerHTML = `
+        ${sectionHeading(
+            "Compare clean and manipulated training data",
+            "Upload three CSV files. The same test dataset is used to evaluate models trained on clean and manipulated data."
+        )}
+
+        <div class="panel glass">
+            <h3>Experiment datasets</h3>
+
+            <div class="field">
+                <label for="cleanFile">1. Clean training dataset</label>
+                <input type="file" id="cleanFile" accept=".csv" data-label="the clean training CSV">
+                <p class="notice" id="cleanStatus">Select the original, clean training data.</p>
+            </div>
+
+            <div class="field">
+                <label for="manipulatedFile">2. Manipulated training dataset</label>
+                <input type="file" id="manipulatedFile" accept=".csv" data-label="the manipulated training CSV">
+                <p class="notice" id="manipulatedStatus">Select the manipulated training data.</p>
+            </div>
+
+            <div class="field">
+                <label for="testFile">3. Untouched test dataset</label>
+                <input type="file" id="testFile" accept=".csv" data-label="the test CSV">
+                <p class="notice" id="testStatus">Select the same untouched test dataset used for both evaluations.</p>
+            </div>
+
+            <div class="field">
+                <label for="compareTarget">Target column</label>
+                <input type="text" id="compareTarget" value="recovery_performance"
+                    placeholder="Example: recovery_performance">
+            </div>
+
+            <div class="actions">
+                <button class="btn btn-primary" id="compareButton" onclick="runComparison()">
+                    Run model impact analysis
+                </button>
+            </div>
+
+            <div id="compareStatus"></div>
+        </div>
+
+        <div id="comparisonResults"></div>
+
+        <div class="panel glass">
+            <div class="report-row">
+                <div>
+                    <strong>Saved model impact reports</strong>
+                    <p>Reports retrieved from the backend database.</p>
+                </div>
+                <button class="btn btn-secondary" onclick="loadReports()">Refresh reports</button>
+            </div>
+            <div id="savedReports"><p class="empty">Click refresh to retrieve saved reports.</p></div>
+        </div>
+    `;
+
+    ["cleanFile", "manipulatedFile", "testFile"].forEach(id => {
+        document.getElementById(id).addEventListener("change", event => {
+            const file = event.target.files[0];
+            const statusId = {
+                cleanFile: "cleanStatus",
+                manipulatedFile: "manipulatedStatus",
+                testFile: "testStatus"
+            }[id];
+
+            setNotice(
+                statusId,
+                file ? `Selected: ${file.name}` : "No file selected.",
+                file ? "success" : ""
+            );
+        });
+    });
+}
+
+async function runComparison() {
+    const button = document.getElementById("compareButton");
+    const targetColumn = document.getElementById("compareTarget").value.trim();
+
+    if (!targetColumn) {
+        setNotice("compareStatus", "Enter the target column.", "error");
+        return;
+    }
+
+    setLoading(button, true, "Analysing model performance...");
+    setNotice("compareStatus", "Reading the three CSV files...");
+
+    try {
+        const [clean, manipulated, test] = await Promise.all([
+            readCSVFile("cleanFile"),
+            readCSVFile("manipulatedFile"),
+            readCSVFile("testFile")
+        ]);
+
+        setNotice("compareStatus", "Sending datasets to the model impact API...");
+
+        const result = await apiRequest("/model-impact/compare", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                target_column: targetColumn,
+                clean_train_data: clean,
+                manipulated_train_data: manipulated,
+                test_data: test
+            })
+        });
+
+        latestComparison = result;
+
+        const reportCount = Number(localStorage.getItem("trusttrace_report_count") || 0) + 1;
+        localStorage.setItem("trusttrace_report_count", String(reportCount));
+        updateDashboardStats();
+
+        document.getElementById("compareStatus").innerHTML =
+            showNotice("Model impact analysis completed and submitted to the backend.", "success");
+
+        renderComparisonResults(result);
+
+        loadReports();
+
+    } catch (error) {
+        setNotice("compareStatus", error.message, "error");
+    } finally {
+        setLoading(button, false);
+    }
+}
+
+function findMetric(object, patterns) {
+    if (!object || typeof object !== "object") return undefined;
+
+    for (const [key, value] of Object.entries(object)) {
+        const normalized = key.toLowerCase().replace(/[_\s-]/g, "");
+
+        if (patterns.some(pattern => normalized.includes(pattern))) {
+            if (typeof value === "number" || typeof value === "string") return value;
+        }
+
+        if (value && typeof value === "object") {
+            const found = findMetric(value, patterns);
+            if (found !== undefined) return found;
+        }
+    }
+
+    return undefined;
+}
+
+function metricDelta(clean, manipulated) {
+    if (clean === undefined || manipulated === undefined) return "—";
+
+    let a = Number(clean);
+    let b = Number(manipulated);
+
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return "—";
+
+    if (a <= 1 && b <= 1) {
+        a *= 100;
+        b *= 100;
+    }
+
+    const difference = a - b;
+    return `${difference >= 0 ? "+" : ""}${difference.toFixed(2)} percentage points`;
+}
+
+function renderComparisonResults(result) {
+    const container = document.getElementById("comparisonResults");
+    if (!container) return;
+
+    const cleanAccuracy = findMetric(result, ["cleanaccuracy", "accuracyclean"]);
+    const manipulatedAccuracy = findMetric(result, ["manipulatedaccuracy", "accuracy_manipulated", "attackaccuracy"]);
+    const cleanF1 = findMetric(result, ["cleanf1", "f1clean"]);
+    const manipulatedF1 = findMetric(result, ["manipulatedf1", "f1manipulated", "attackf1"]);
+
+    const cleanAccuracyLabel = cleanAccuracy !== undefined ? formatPercent(cleanAccuracy) : "See report";
+    const manipulatedAccuracyLabel = manipulatedAccuracy !== undefined ? formatPercent(manipulatedAccuracy) : "See report";
+    const cleanF1Label = cleanF1 !== undefined ? formatPercent(cleanF1) : "See report";
+    const manipulatedF1Label = manipulatedF1 !== undefined ? formatPercent(manipulatedF1) : "See report";
+
+    const accuracyDrop = metricDelta(cleanAccuracy, manipulatedAccuracy);
+    const f1Drop = metricDelta(cleanF1, manipulatedF1);
+
+    const summary = `
+        <div class="panel glass">
+            <h3>Model performance comparison</h3>
+
+            <div class="grid-two">
+                <article class="result-card">
+                    <h3>Clean training data</h3>
+                    <p>Accuracy: <strong>${escapeHTML(cleanAccuracyLabel)}</strong></p>
+                    <p>F1 score: <strong>${escapeHTML(cleanF1Label)}</strong></p>
+                </article>
+
+                <article class="result-card">
+                    <h3>Manipulated training data</h3>
+                    <p>Accuracy: <strong>${escapeHTML(manipulatedAccuracyLabel)}</strong></p>
+                    <p>F1 score: <strong>${escapeHTML(manipulatedF1Label)}</strong></p>
+                </article>
+            </div>
+
+            <div class="grid-two" style="margin-top:15px">
+                ${resultCard("Accuracy change", accuracyDrop, "Clean model minus manipulated model")}
+                ${resultCard("F1 score change", f1Drop, "Clean model minus manipulated model")}
+            </div>
+
+            <p class="notice success" style="margin-top:15px">
+                Both model evaluations use the supplied test dataset. A performance reduction indicates that the manipulated training data affected model quality in this experiment.
+            </p>
+        </div>
+    `;
+
+    const models = extractModelResults(result);
+
+    container.innerHTML = summary + `
+        <div class="panel glass">
+            <h3>Detailed model results</h3>
+            ${models.length ? renderModelTable(models) : `
+                <p class="empty">
+                    The backend completed the experiment, but its response did not match the expected metric fields.
+                    The summary above displays any recognized metrics.
+                </p>
+            `}
+        </div>
+
+        <div class="panel glass">
+            <h3>Experiment information</h3>
+            ${renderExperimentInfo(result)}
+        </div>
+    `;
+}
+
+function extractModelResults(result) {
+    const output = [];
+
+    function walk(value, path = []) {
+        if (!value || typeof value !== "object") return;
+
+        if (!Array.isArray(value)) {
+            const keys = Object.keys(value);
+            const hasMetrics = keys.some(key =>
+                /accuracy|f1|precision|recall/i.test(key)
+            );
+
+            if (hasMetrics) {
+                output.push({ name: path.join(" / ") || "Model result", ...value });
+            }
+
+            for (const [key, child] of Object.entries(value)) {
+                if (child && typeof child === "object") {
+                    walk(child, [...path, humanize(key)]);
+                }
+            }
+        }
+    }
+
+    walk(result);
+    return output;
+}
+
+function renderModelTable(models) {
+    return `
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Model / evaluation</th>
+                        <th>Accuracy</th>
+                        <th>F1 score</th>
+                        <th>Precision</th>
+                        <th>Recall</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${models.map(model => `
+                        <tr>
+                            <td>${escapeHTML(model.name)}</td>
+                            <td>${escapeHTML(formatPercent(model.accuracy ?? model.accuracy_score))}</td>
+                            <td>${escapeHTML(formatPercent(model.f1 ?? model.f1_score))}</td>
+                            <td>${escapeHTML(formatPercent(model.precision))}</td>
+                            <td>${escapeHTML(formatPercent(model.recall))}</td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+    `;
+}
+
+function renderExperimentInfo(result) {
+    const sampleCount = findMetric(result, ["testsamples", "testrows", "testcount"]);
+    const cleanCount = findMetric(result, ["cleantrainingrows", "cleantrainrows"]);
+    const manipulatedCount = findMetric(result, ["manipulatedtrainingrows", "manipulatedtrainrows"]);
+
+    return `
+        <div class="grid-three">
+            ${resultCard("Test samples", sampleCount !== undefined ? formatNumber(sampleCount, 0) : "—")}
+            ${resultCard("Clean training rows", cleanCount !== undefined ? formatNumber(cleanCount, 0) : "—")}
+            ${resultCard("Manipulated training rows", manipulatedCount !== undefined ? formatNumber(manipulatedCount, 0) : "—")}
+        </div>
+    `;
+}
+
+async function loadReports() {
+    const container = document.getElementById("savedReports");
+    if (!container) return;
+
+    container.innerHTML = `<p class="empty">Loading reports from backend...</p>`;
+
+    try {
+        const result = await apiRequest("/model-impact/reports");
+        const reports = Array.isArray(result)
+            ? result
+            : result.reports || result.items || [];
+
+        if (!reports.length) {
+            container.innerHTML = `<p class="empty">No saved model impact reports were returned by the backend.</p>`;
+            return;
+        }
+
+        container.innerHTML = reports.map((report, index) => `
+            <div class="report-row">
+                <div>
+                    <strong>Model impact report ${index + 1}</strong>
+                    <p>${escapeHTML(formatDate(report.created_at || report.timestamp || report.generated_at))}</p>
+                    <p>${escapeHTML(report.dataset_id || report.target_column || "Saved experiment")}</p>
+                </div>
+                <span class="tag">Saved</span>
+            </div>
+        `).join("");
+
+    } catch (error) {
+        container.innerHTML = showNotice(error.message, "error");
+    }
+}
+
+/* -------------------- PROVENANCE -------------------- */
+
+function renderProvenance() {
+    if (!requireDataset()) return;
+
+    viewContent.innerHTML = `
+        ${sectionHeading(
+            "Dataset history and integrity",
+            "Retrieve provenance events, dataset versions, cryptographic fingerprints, and the recorded lineage graph from the backend."
+        )}
+
+        <div class="panel glass">
+            <h3>Selected dataset</h3>
+            <p class="notice">Dataset ID: ${escapeHTML(currentDatasetId)}</p>
+            <div class="actions">
+                <button class="btn btn-primary" id="loadProvenanceButton"
+                    onclick="loadProvenance()">
+                    Load provenance information
+                </button>
+            </div>
+            <div id="provenanceStatus"></div>
+        </div>
+
+        <div id="provenanceResults"></div>
+    `;
+}
+
+async function loadProvenance() {
+    const button = document.getElementById("loadProvenanceButton");
+    setLoading(button, true, "Retrieving history...");
+
+    const id = encodeURIComponent(currentDatasetId);
+
+    try {
+        const [provenanceResult, versionsResult, graphResult] = await Promise.all([
+            apiRequest(`/api/datasets/${id}/provenance`),
+            apiRequest(`/api/datasets/${id}/versions`),
+            apiRequest(`/api/datasets/${id}/graph`)
+        ]);
+
+        document.getElementById("provenanceStatus").innerHTML =
+            showNotice("Provenance information retrieved from the backend.", "success");
+
+        displayProvenance(provenanceResult, versionsResult, graphResult);
+
+    } catch (error) {
+        setNotice("provenanceStatus", error.message, "error");
+    } finally {
+        setLoading(button, false);
+    }
+}
+
+function displayProvenance(provenanceResult, versionsResult, graphResult) {
+    const container = document.getElementById("provenanceResults");
+
+    const events = provenanceResult.provenance ||
+        provenanceResult.events ||
+        provenanceResult.items ||
+        [];
+
+    const versions = versionsResult.versions ||
+        versionsResult.items ||
+        [];
+
+    const nodes = graphResult.nodes || [];
+    const edges = graphResult.edges || [];
+
+    const eventRows = events.map(event => `
+        <tr>
+            <td>${escapeHTML(humanize(event.event_type || event.type || "Event"))}</td>
+            <td>${escapeHTML(event.description || "—")}</td>
+            <td>${escapeHTML(formatDate(event.timestamp || event.created_at))}</td>
+            <td>${escapeHTML(event.version_id ?? "—")}</td>
+        </tr>
+    `).join("");
+
+    const versionRows = versions.map(version => `
+        <tr>
+            <td>${escapeHTML(version.version_number ?? version.version_id ?? "—")}</td>
+            <td>${escapeHTML(version.hash_algorithm || "SHA-256")}</td>
+            <td style="word-break:break-all">${escapeHTML(version.file_hash || version.hash || "—")}</td>
+            <td>${escapeHTML(formatDate(version.created_at))}</td>
+        </tr>
+    `).join("");
+
+    container.innerHTML = `
+        <div class="panel glass">
+            <h3>Provenance overview</h3>
+            <div class="grid-three">
+                ${resultCard("Recorded events", formatNumber(events.length, 0))}
+                ${resultCard("Dataset versions", formatNumber(versions.length, 0))}
+                ${resultCard("Graph connections", formatNumber(edges.length, 0))}
+            </div>
+        </div>
+
+        <div class="panel glass">
+            <h3>Recorded provenance events</h3>
+            ${events.length ? `
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr><th>Event</th><th>Description</th><th>Timestamp</th><th>Version ID</th></tr>
+                        </thead>
+                        <tbody>${eventRows}</tbody>
+                    </table>
+                </div>
+            ` : `<p class="empty">No provenance events were returned.</p>`}
+        </div>
+
+        <div class="panel glass">
+            <h3>Version history and fingerprints</h3>
+            ${versions.length ? `
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr><th>Version</th><th>Algorithm</th><th>File fingerprint</th><th>Created</th></tr>
+                        </thead>
+                        <tbody>${versionRows}</tbody>
+                    </table>
+                </div>
+            ` : `<p class="empty">No dataset versions were returned.</p>`}
+        </div>
+
+        <div class="panel glass">
+            <h3>Provenance graph</h3>
+            <p class="notice">
+                The graph currently contains ${nodes.length} event node(s) and ${edges.length} connection(s).
+            </p>
+            ${nodes.length ? `
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th>Event ID</th><th>Event type</th><th>Timestamp</th></tr></thead>
+                        <tbody>
+                            ${nodes.map(node => `
+                                <tr>
+                                    <td>${escapeHTML(node.id)}</td>
+                                    <td>${escapeHTML(humanize(node.event_type || node.type))}</td>
+                                    <td>${escapeHTML(formatDate(node.timestamp))}</td>
+                                </tr>
+                            `).join("")}
+                        </tbody>
+                    </table>
+                </div>
+            ` : `<p class="empty">No graph nodes were returned.</p>`}
+            ${edges.length
+                ? `<p class="notice success">Recorded lineage connections: ${edges.length}</p>`
+                : `<p class="notice">No lineage connections have been recorded yet. The graph currently shows only the events available in the backend.</p>`}
+        </div>
+    `;
+}
+
+/* -------------------- INITIALIZATION -------------------- */
+
+document.addEventListener("DOMContentLoaded", () => {
+    updateDashboardStats();
+    checkBackendConnection();
+    navigateTo("datasets");
+});
