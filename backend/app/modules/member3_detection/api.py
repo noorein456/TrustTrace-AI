@@ -23,16 +23,17 @@ router = APIRouter(
 
 
 class DetectRequest(BaseModel):
-    threshold: float = Field(default=0.6, ge=0, le=1)
+    # These are internal defaults. The frontend does not need to expose them.
+    threshold: float = Field(default=0.60, ge=0, le=1)
     contamination: float = Field(default=0.08, gt=0, le=0.5)
     neighbors: int = Field(default=5, ge=1)
 
-    weight_anomaly: float = Field(default=0.5, ge=0)
+    weight_anomaly: float = Field(default=0.50, ge=0)
     weight_label: float = Field(default=0.35, ge=0)
     weight_missing: float = Field(default=0.15, ge=0)
 
     attack_simulation: str | None = None
-    attack_fraction: float = Field(default=0.1, gt=0, le=1)
+    attack_fraction: float = Field(default=0.10, gt=0, le=1)
 
 
 @router.post("/{dataset_id}/detect")
@@ -40,7 +41,7 @@ def detect_dataset(
     dataset_id: str,
     request: DetectRequest | None = None,
 ):
-    """Run detection on a preprocessed dataset."""
+    """Analyze a preprocessed dataset and identify records for review."""
 
     metadata_path = ORIGINAL_DIR / f"{dataset_id}.meta.json"
     processed_path = PROCESSED_DIR / f"{dataset_id}_processed.csv"
@@ -64,12 +65,6 @@ def detect_dataset(
 
         target_column = metadata.get("target_column")
 
-        if not target_column:
-            raise HTTPException(
-                status_code=400,
-                detail="Target column is missing from dataset metadata.",
-            )
-
         data = pd.read_csv(processed_path)
 
         if data.empty:
@@ -78,23 +73,31 @@ def detect_dataset(
                 detail="The processed dataset is empty.",
             )
 
-        if target_column not in data.columns:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Target column '{target_column}' not found in processed dataset.",
-            )
-
         if "record_id" not in data.columns:
             raise HTTPException(
                 status_code=400,
-                detail="Stable record_id column is missing. Preprocess the dataset again.",
+                detail="Record identifiers are missing. Preprocess the dataset again.",
             )
 
         req = request or DetectRequest()
 
         original_record_count = len(data)
 
-        # Simulations operate on a copy and do not overwrite the CSV.
+        # Label flipping is only possible when a target column exists.
+        if (
+            req.attack_simulation == "label_flipping"
+            and not target_column
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Label flipping requires a target column. "
+                    "Upload a dataset with a target column to use this simulation. "
+                    "Feature manipulation and data injection do not require one."
+                ),
+            )
+
+        # Simulations work on a copy and do not alter the saved CSV.
         if req.attack_simulation:
             data = simulate_attack(
                 data,
@@ -111,7 +114,6 @@ def detect_dataset(
             weight_label=req.weight_label,
             weight_missing=req.weight_missing,
         )
-
         config.validate()
 
         records = detect_records(
@@ -122,18 +124,50 @@ def detect_dataset(
         )
 
         review_required_count = sum(
-            1
+            record.get("review_status") == "review_required"
             for record in records
-            if record.get("review_status") == "review_required"
+        )
+
+        not_flagged_count = len(records) - review_required_count
+
+        review_percentage = (
+            round(review_required_count / len(records) * 100, 1)
+            if records else 0
         )
 
         return {
             "dataset_id": dataset_id,
             "target_column": target_column,
+            "label_consistency_available": bool(
+                target_column and target_column in data.columns
+            ),
             "record_count": len(records),
             "original_record_count": original_record_count,
             "review_required_count": review_required_count,
+            "not_flagged_count": not_flagged_count,
+            "review_required_percentage": review_percentage,
+            "threshold_used": config.threshold,
             "simulation": req.attack_simulation,
+            "summary": {
+                "review_required": (
+                    f"{review_required_count} records were flagged "
+                    "for closer inspection."
+                ),
+                "not_flagged": (
+                    f"{not_flagged_count} records did not cross "
+                    "the review threshold."
+                ),
+                "score_explanation": (
+                    "The suspiciousness score is an analysis score, "
+                    "not a probability or proof of manipulation."
+                ),
+                "label_explanation": (
+                    "Label consistency was evaluated."
+                    if target_column
+                    else "Label consistency was not evaluated because "
+                         "no target column was provided."
+                ),
+            },
             "records": records,
         }
 
