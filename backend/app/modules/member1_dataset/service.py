@@ -179,6 +179,11 @@ def preprocess(dataset_id):
         c for c in df.columns
         if c not in ("record_id", target_column)
     ]
+     for column in feature_columns:
+          missing_column = f"missing__{column}"
+
+          if missing_column not in df.columns:
+               df[missing_column] = df[column].isna().astype(int) 
 
     for column in feature_columns:
         if pd.api.types.is_numeric_dtype(df[column]):
