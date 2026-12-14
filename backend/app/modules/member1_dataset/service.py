@@ -132,6 +132,7 @@ def get_profile(dataset_id):
         "filename": meta.get("filename"),
         "rows": len(df),
         "columns": len(df.columns),
+        "column_names": [str(c) for c in df.columns],
         "column_types": {
             c: str(df[c].dtype) for c in df.columns
         },
@@ -162,6 +163,12 @@ def preprocess(dataset_id):
     target_column = meta.get("target_column")
     df = df.copy()
 
+    # Preserve the original target column separately.
+    original_target = None
+
+    if target_column and target_column in df.columns:
+        original_target = df[target_column].copy()
+
     df.insert(0, "record_id", range(len(df)))
 
     original_rows = len(df)
@@ -171,11 +178,11 @@ def preprocess(dataset_id):
     if target_column and target_column in df.columns:
         df = df.dropna(subset=[target_column])
 
-
     df = df.drop_duplicates(
         subset=[c for c in df.columns if c != "record_id"]
     )
 
+    # Keep the target column separate from feature preprocessing.
     feature_columns = [
         c for c in df.columns
         if c not in ("record_id", target_column)
@@ -192,12 +199,14 @@ def preprocess(dataset_id):
     for column in feature_columns:
         if pd.api.types.is_numeric_dtype(df[column]):
             median = df[column].median()
+
             df[column] = df[column].fillna(
                 median if pd.notna(median) else 0
             )
         else:
             mode = df[column].mode()
             fill_value = mode.iloc[0] if len(mode) else "unknown"
+
             df[column] = df[column].fillna(fill_value)
 
     categorical_columns = [
@@ -205,6 +214,8 @@ def preprocess(dataset_id):
         if not pd.api.types.is_numeric_dtype(df[c])
     ]
 
+    # One-hot encode features only.
+    # The original target column is deliberately excluded.
     if categorical_columns:
         df = pd.get_dummies(
             df,
@@ -218,7 +229,7 @@ def preprocess(dataset_id):
 
     final_features = [
         c for c in df.columns
-        if c not in ("record_id", target_column)
+        if c != "record_id" and c != target_column
     ]
 
     notes = [
@@ -228,6 +239,9 @@ def preprocess(dataset_id):
         "Numeric missing values were filled using the column median.",
         "Categorical missing values were filled using the most frequent value.",
         "Categorical feature columns were converted into numeric indicators.",
+        "The original target column was preserved without one-hot encoding."
+        if target_column
+        else "No target column was required for integrity scanning.",
     ]
 
     if target_column:
@@ -235,12 +249,6 @@ def preprocess(dataset_id):
             1,
             "Rows with missing target values were removed."
         )
-    else:
-        notes.insert(
-            1,
-            "No target column was required for integrity scanning."
-        )
-
 
     return {
         "dataset_id": dataset_id,
