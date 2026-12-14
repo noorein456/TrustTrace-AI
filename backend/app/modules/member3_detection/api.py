@@ -1,102 +1,211 @@
 
-"""Member 3 detection router integrated with the central API."""
-
-from pathlib import Path
 import json
-import re
 
 import pandas as pd
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+import pytest
+from fastapi.testclient import TestClient
 
-from backend.app.modules.member1_dataset.service import (
-    ORIGINAL_DIR,
-    PROCESSED_DIR,
+from backend.app.modules.member3_detection.detector import (
+    DetectionConfig,
+    detect_records,
 )
-from .detector import DetectionConfig, detect_records
-from .simulations import simulate_attack
+from backend.app.modules.member3_detection.simulations import simulate_attack
+from backend.app.main import app
 
 
-router = APIRouter(
-    prefix="/api/datasets",
-    tags=["Member 3 - Detection"],
-)
+@pytest.fixture
+def sample_frame():
+    return pd.DataFrame({
+        "record_id": [f"R{i}" for i in range(30)],
+        "feature_a": [float(i) for i in range(30)],
+        "feature_b": [float(i * 2) for i in range(30)],
+        "label": ["Low", "High", "Medium"] * 10,
+    })
 
 
-class DetectRequest(BaseModel):
-    threshold: float = Field(default=0.60, ge=0, le=1)
-    contamination: float = Field(default=0.08, gt=0, le=0.5)
-    neighbors: int = Field(default=5, ge=1)
-    weight_anomaly: float = Field(default=0.50, ge=0, le=1)
-    weight_label: float = Field(default=0.35, ge=0, le=1)
-    weight_missing: float = Field(default=0.15, ge=0, le=1)
-    attack_simulation: str | None = None
-    attack_fraction: float = Field(default=0.1, gt=0, le=1)
+def test_detection_returns_expected_structure_and_preserves_input(sample_frame):
+    original = sample_frame.copy(deep=True)
+
+    results = detect_records(sample_frame)
+
+    assert len(results) == len(sample_frame)
+    assert sample_frame.equals(original)
+
+    assert {
+        "record_id",
+        "indicators",
+        "suspiciousness_score",
+        "explanation",
+        "review_status",
+    } <= results[0].keys()
+
+    assert all(
+        0 <= record["suspiciousness_score"] <= 1
+        for record in results
+    )
+
+    assert {
+        record["review_status"] for record in results
+    } <= {"review_required", "not_flagged"}
 
 
-@router.post("/{dataset_id}/detect")
-def detect_dataset(
-    dataset_id: str,
-    request: DetectRequest | None = None,
+def test_attack_simulations_return_copies_and_injection_adds_records(sample_frame):
+    original = sample_frame.copy(deep=True)
+
+    flipped = simulate_attack(
+        sample_frame,
+        "label_flipping",
+        fraction=0.2,
+        label_column="label",
+    )
+
+    changed = simulate_attack(
+        sample_frame,
+        "feature_manipulation",
+        fraction=0.2,
+        label_column="label",
+    )
+
+    injected = simulate_attack(
+        sample_frame,
+        "data_injection",
+        fraction=0.2,
+        label_column="label",
+    )
+
+    assert sample_frame.equals(original)
+    assert flipped is not sample_frame
+    assert changed is not sample_frame
+    assert injected is not sample_frame
+
+    assert len(injected) > len(sample_frame)
+    assert not changed.equals(sample_frame)
+
+
+def test_bad_config_and_empty_data_raise_clear_errors():
+    with pytest.raises(ValueError):
+        DetectionConfig(weight_anomaly=2).validate()
+
+    with pytest.raises(ValueError):
+        detect_records(pd.DataFrame())
+
+
+def test_unknown_dataset_returns_404():
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/datasets/does_not_exist/detect",
+        json={},
+    )
+
+    assert response.status_code == 404
+
+
+def test_detection_api_with_prepared_dataset(
+    tmp_path,
+    monkeypatch,
+    sample_frame,
 ):
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", dataset_id):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid dataset ID",
-        )
+    import backend.app.modules.member3_detection.api as detection_api
 
-    meta_path = ORIGINAL_DIR / f"{dataset_id}.meta.json"
-    processed_path = PROCESSED_DIR / f"{dataset_id}_processed.csv"
+    dataset_id = "pytest_dataset"
 
-    if not meta_path.exists():
-        raise HTTPException(status_code=404, detail="Dataset not found")
+    original_dir = tmp_path / "original"
+    processed_dir = tmp_path / "processed"
 
-    if not processed_path.exists():
-        raise HTTPException(
-            status_code=409,
-            detail="Preprocess the dataset before running detection",
-        )
+    original_dir.mkdir()
+    processed_dir.mkdir()
 
-    req = request or DetectRequest()
+    metadata = {
+        "target_column": "label",
+    }
 
-    try:
-        metadata = json.loads(meta_path.read_text())
-        data = pd.read_csv(processed_path)
+    (original_dir / f"{dataset_id}.meta.json").write_text(
+        json.dumps(metadata),
+        encoding="utf-8",
+    )
 
-        if req.attack_simulation:
-            data = simulate_attack(
-                 data,
-                 req.attack_simulation,
-                 fraction=req.attack_fraction,
-                 label_column=metadata["target_column"],
-             )
+    sample_frame.to_csv(
+        processed_dir / f"{dataset_id}_processed.csv",
+        index=False,
+    )
 
-        config = DetectionConfig(
-            contamination=req.contamination,
-            neighbors=req.neighbors,
-            threshold=req.threshold,
-            weight_anomaly=req.weight_anomaly,
-            weight_label=req.weight_label,
-            weight_missing=req.weight_missing,
-        )
+    monkeypatch.setattr(
+        detection_api,
+        "ORIGINAL_DIR",
+        original_dir,
+    )
 
-        records = detect_records(
-            data,
-            id_column="record_id",
-            label_column=metadata["target_column"],
-            config=config,
-        )
+    monkeypatch.setattr(
+        detection_api,
+        "PROCESSED_DIR",
+        processed_dir,
+    )
 
-        return {
-            "dataset_id": dataset_id,
-            "record_count": len(records),
-            "review_required_count": sum(
-                record["review_status"] == "review_required"
-                for record in records
-            ),
-            "simulation": req.attack_simulation,
-            "records": records,
-        }
+    client = TestClient(app)
 
-    except (ValueError, KeyError, pd.errors.ParserError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    response = client.post(
+        f"/api/datasets/{dataset_id}/detect",
+        json={},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["dataset_id"] == dataset_id
+    assert response.json()["record_count"] == 30
+    assert len(response.json()["records"]) == 30
+
+
+def test_api_simulation_is_optional_copy(
+    tmp_path,
+    monkeypatch,
+    sample_frame,
+):
+    import backend.app.modules.member3_detection.api as detection_api
+
+    dataset_id = "pytest_simulation"
+
+    original_dir = tmp_path / "original"
+    processed_dir = tmp_path / "processed"
+
+    original_dir.mkdir()
+    processed_dir.mkdir()
+
+    (original_dir / f"{dataset_id}.meta.json").write_text(
+        json.dumps({"target_column": "label"}),
+        encoding="utf-8",
+    )
+
+    csv_path = processed_dir / f"{dataset_id}_processed.csv"
+
+    sample_frame.to_csv(csv_path, index=False)
+    original = pd.read_csv(csv_path)
+
+    monkeypatch.setattr(
+        detection_api,
+        "ORIGINAL_DIR",
+        original_dir,
+    )
+
+    monkeypatch.setattr(
+        detection_api,
+        "PROCESSED_DIR",
+        processed_dir,
+    )
+
+    client = TestClient(app)
+
+    response = client.post(
+        f"/api/datasets/{dataset_id}/detect",
+        json={
+            "attack_simulation": "data_injection",
+            "attack_fraction": 0.1,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["record_count"] > 30
+
+    # Simulation must not modify the original processed CSV.
+    after = pd.read_csv(csv_path)
+    pd.testing.assert_frame_equal(original, after)
+
