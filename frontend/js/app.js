@@ -505,9 +505,51 @@ function showActiveDatasetSummary() {
                 <h3>Preprocessing summary</h3>
                 ${renderPreprocessSummary(dataset.preprocess)}
             </div>
+            ${dataset.profile ? renderDatasetInsights(dataset.profile) : ""}
         ` : ""}
     `;
 }
+
+function renderDatasetInsights(profile) {
+    const summary = Array.isArray(profile.dataset_summary)
+        ? profile.dataset_summary
+        : [];
+
+    const suggestions = Array.isArray(profile.improvement_suggestions)
+        ? profile.improvement_suggestions
+        : [];
+
+    if (!summary.length && !suggestions.length) return "";
+
+    return `
+        <div class="panel glass">
+            <h3>What this dataset tells us</h3>
+
+            <p class="notice">
+                These observations are generated from the uploaded
+                values and column patterns. They are descriptive,
+                not a guarantee of the dataset's real-world meaning.
+            </p>
+
+            <ul class="insight-list">
+                ${summary.map(item =>
+                    `<li>${escapeHTML(item)}</li>`
+                ).join("")}
+            </ul>
+        </div>
+
+        <div class="panel glass">
+            <h3>Suggested data improvements</h3>
+
+            <ul class="insight-list">
+                ${suggestions.map(item =>
+                    `<li>${escapeHTML(item)}</li>`
+                ).join("")}
+            </ul>
+        </div>
+    `;
+}
+
 
 function renderPreprocessSummary(data) {
     const rowsBefore = data.rows_before ?? data.original_rows ?? "—";
