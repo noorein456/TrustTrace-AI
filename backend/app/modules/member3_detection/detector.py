@@ -89,11 +89,7 @@ def _numeric_features(
 def _calculate_feature_outliers(
     values: np.ndarray,
 ) -> np.ndarray:
-    """Count robustly extreme feature values for each record.
-
-    Median absolute deviation is used instead of standard deviation
-    because it is less affected by extreme values.
-    """
+    """Count robustly extreme feature values for each record."""
 
     outlier_counts = np.zeros(
         len(values),
@@ -140,11 +136,7 @@ def _calculate_anomaly_scores(
     X_scaled: np.ndarray,
     config: DetectionConfig,
 ) -> np.ndarray:
-    """Calculate robust Isolation Forest anomaly scores.
-
-    Unlike min-max scaling, this does not automatically force the
-    most unusual record to receive an anomaly score of 1.
-    """
+    """Calculate robust Isolation Forest anomaly scores."""
 
     record_count = len(X_scaled)
 
@@ -194,8 +186,6 @@ def _calculate_anomaly_scores(
         (raw_scores - median_score) / robust_scale,
     )
 
-    # A score of 1 represents an exceptionally unusual observation.
-    # It is not a probability of manipulation.
     anomaly = np.clip(
         robust_deviation / 6.0,
         0.0,
@@ -284,7 +274,6 @@ def detect_records(
         and label_column in data.columns
     )
 
-    # Missingness indicator columns are generated during preprocessing.
     missing_columns = [
         column
         for column in data.columns
@@ -309,7 +298,6 @@ def detect_records(
             "Dataset must contain at least one feature column."
         )
 
-    # Convert features to numeric values.
     X_raw = _numeric_features(
         data,
         feature_columns,
@@ -338,19 +326,16 @@ def detect_records(
             0,
             1,
         )
-
     else:
         missing_indicator = np.isnan(
             X_raw
         ).mean(axis=1)
 
-    # Preserve original feature missingness and calculate
-    # feature-level outliers before filling missing values.
     feature_outlier_count = (
         _calculate_feature_outliers(X_raw)
     )
 
-    # Impute and standardise features for machine learning.
+    # Impute and standardise features.
     X = SimpleImputer(
         strategy="median"
     ).fit_transform(X_raw)
@@ -363,7 +348,7 @@ def detect_records(
         cfg,
     )
 
-    # Label consistency is optional.
+    # Optional target-label consistency.
     label_inconsistency = None
 
     if labels_present and len(data) > 1:
@@ -382,8 +367,7 @@ def detect_records(
             )
         )
 
-    # Only indicators that can actually be calculated contribute
-    # to the final score.
+    # Renormalise weights if label information is unavailable.
     available_weights = {
         "anomaly": cfg.weight_anomaly,
         "missingness": cfg.weight_missing,
@@ -416,7 +400,6 @@ def detect_records(
         .tolist()
     )
 
-    # Evaluate each record.
     for i, record_id in enumerate(record_ids):
 
         indicators = {
@@ -440,7 +423,7 @@ def detect_records(
             ),
         }
 
-        # Calculate the weighted suspiciousness score.
+        # Weighted suspiciousness score.
         score = (
             normalized_weights["anomaly"]
             * anomaly[i]
@@ -455,10 +438,7 @@ def detect_records(
                 * label_inconsistency[i]
             )
 
-        # -----------------------------------------------------
-        # Evidence checks
-        # -----------------------------------------------------
-
+        # Evidence checks.
         strong_anomaly = (
             anomaly[i] >= 0.60
         )
@@ -506,13 +486,6 @@ def detect_records(
                 "of manipulation."
             )
 
-        # -----------------------------------------------------
-        # Final decision
-        # -----------------------------------------------------
-
-        # A record must have a strong anomaly AND at least one
-        # independent supporting signal.
-        #
         # Missingness alone cannot flag a record.
         has_supporting_evidence = (
             strong_feature_signal
@@ -534,29 +507,25 @@ def detect_records(
             else "not_flagged"
         )
 
-        # -----------------------------------------------------
-        # Human-readable explanation
-        # -----------------------------------------------------
-
+        # Explanation is ALWAYS a string.
         if status == "review_required":
-            explanation = reasons[:2]
+            explanation = " ".join(
+                reasons[:2]
+            )
 
         elif reasons:
-            explanation = [
+            explanation = (
                 "A data-quality or unusual-pattern observation "
                 "was found, but it did not meet the suspiciousness "
-                "evidence threshold."
-            ]
-
-            explanation.extend(
-                reasons[:1]
+                "evidence threshold. "
+                + " ".join(reasons[:1])
             )
 
         else:
-            explanation = [
+            explanation = (
                 "No sufficiently strong anomaly or label-conflict "
                 "evidence was detected."
-            ]
+            )
 
         output.append({
             "record_id": record_id,
