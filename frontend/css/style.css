@@ -498,3 +498,15 @@ select {
   }
 }
 
+/* Plain-language dataset insights */
+.insight-list {
+    margin: 12px 0 4px;
+    padding-left: 22px;
+    line-height: 1.65;
+}
+
+.insight-list li {
+    margin: 7px 0;
+    color: var(--text, inherit);
+}
+
