@@ -7,7 +7,7 @@ from io import BytesIO
 
 import pandas as pd
 from sqlalchemy.orm import Session
-
+from .insights import build_dataset_insights
 from backend.app.database.models import (
     Dataset,
     DatasetVersion,
@@ -126,12 +126,15 @@ def get_profile(dataset_id):
     meta, df = _load(dataset_id)
 
     target_column = meta.get("target_column")
+    insights = build_dataset_insights(df, target_column)
 
     profile = {
         "dataset_id": dataset_id,
         "filename": meta.get("filename"),
         "rows": len(df),
         "columns": len(df.columns),
+        "dataset_summary": insights["dataset_summary"],
+        "improvement_suggestions": insights["improvement_suggestions"],
         "column_names": [str(c) for c in df.columns],
         "column_types": {
             c: str(df[c].dtype) for c in df.columns
